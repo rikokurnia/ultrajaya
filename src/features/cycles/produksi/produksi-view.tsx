@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 import type { User } from "@/shared/contracts/auth";
-import { can } from "@/lib/auth/permissions";
+import { can, canViewCycle } from "@/lib/auth/permissions";
 import foundationStyles from "@/components/foundation.module.css";
 import {
   INITIAL_BATCHES,
@@ -493,10 +493,18 @@ const [rencanaForm, setRencanaForm] = useState({
 });
 
 const canManageRencana = can(user, "ppic:manage");
+const canViewProduksi = canViewCycle(user, "produksi");
 
 const fetchRencanaProduksi = useCallback(async () => {
   setRencanaLoading(true);
   setRencanaError("");
+
+  if (!canViewProduksi) {
+    setRencanaProduksi([]);
+    setBomOptions([]);
+    setRencanaLoading(false);
+    return;
+  }
 
   try {
     const response = await fetch(
@@ -537,7 +545,7 @@ const fetchRencanaProduksi = useCallback(async () => {
   } finally {
     setRencanaLoading(false);
   }
-}, []);
+}, [canViewProduksi]);
 
 useEffect(() => {
   void fetchRencanaProduksi();

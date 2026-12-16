@@ -4,7 +4,7 @@ const OPS = ["OPERATIONS_STAFF"] as const,
   FIN = ["FINANCE_STAFF"] as const,
   HR = ["HR_PAYROLL_STAFF"] as const,
   MAN = ["MANAGER_APPROVER"] as const;
-/** Explicit assignments are always required. A role defines eligibility, never an automatic grant. */
+/** A cycle assignment is always required; most duties also require an explicit duty assignment. */
 export const DUTY_CATALOG = [
   {
     key: "cycle:read",
@@ -163,6 +163,24 @@ export const DUTY_CATALOG = [
     roles: [...FIN, ...MAN],
   },
   {
+    key: "journals:read",
+    cycle: "produksi",
+    label: "Lihat jurnal produksi",
+    roles: [...OPS, ...FIN, ...HR, ...MAN],
+  },
+  {
+    key: "journals:write",
+    cycle: "produksi",
+    label: "Buat dan ubah draft jurnal produksi",
+    roles: FIN,
+  },
+  {
+    key: "journals:post",
+    cycle: "produksi",
+    label: "Posting jurnal produksi",
+    roles: FIN,
+  },
+  {
     key: "cycle:read",
     cycle: "penggajian",
     label: "Lihat siklus penggajian",
@@ -268,11 +286,17 @@ export function canDuty(
   cycle: CycleKey,
   duty: string,
 ): boolean {
-  return (
-    !!actor &&
-    isEligible(actor.role, cycle, duty) &&
-    actor.assignments.some((a) => a.cycle === cycle && a.duties.includes(duty))
-  );
+  if (!actor || !isEligible(actor.role, cycle, duty)) return false;
+
+  const assignment = actor.assignments.find((a) => a.cycle === cycle);
+  if (!assignment) return false;
+
+  if (cycle === "produksi" && duty === "journals:read") return true;
+  if (cycle === "produksi" && duty === "journals:write") {
+    return actor.role === "FINANCE_STAFF";
+  }
+
+  return assignment.duties.includes(duty);
 }
 export function canViewCycle(actor: Actor | null | undefined, cycle: CycleKey) {
   return canDuty(actor, cycle, "cycle:read");

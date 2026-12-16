@@ -35,6 +35,24 @@ test("role eligibility, cycle assignment and exact duty must all match", () => {
   assert.equal(can(ops, "approvals:decide"), false);
   assert.equal(validateAssignments(ops.role, ops.assignments), false);
 });
+test("production journal read follows active cycle membership and writing is Finance-only", () => {
+  const finance = demoUser("FINANCE_STAFF");
+  finance.assignments = [{ cycle: "produksi", duties: ["cycle:read"] }];
+  assert.equal(canDuty(finance, "produksi", "journals:read"), true);
+  assert.equal(canDuty(finance, "produksi", "journals:write"), true);
+
+  const headFinance = demoUser("MANAGER_APPROVER");
+  headFinance.assignments = [{ cycle: "produksi", duties: ["cycle:read"] }];
+  assert.equal(canDuty(headFinance, "produksi", "journals:read"), true);
+  assert.equal(canDuty(headFinance, "produksi", "journals:write"), false);
+
+  const financeWithoutProduction = demoUser("FINANCE_STAFF");
+  financeWithoutProduction.assignments = [];
+  assert.equal(
+    canDuty(financeWithoutProduction, "produksi", "journals:write"),
+    false,
+  );
+});
 test("sensitive payroll information needs explicit grants", () => {
   for (const role of ROLES) {
     const user = demoUser(role);

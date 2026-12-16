@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import Link from "next/link";
 import {
   CalendarDays,
   Download,
@@ -161,6 +162,9 @@ export function ReportsPage({
                 <Download size={26} aria-hidden />
                 Ekspor
               </button>
+              <Link href="/reports/journals" className={styles.exportButton}>
+                Laporan Jurnal Produksi
+              </Link>
             </div>
             <div className={styles.reportStats}>
               {statuses.map((item) => (
