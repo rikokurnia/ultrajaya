@@ -188,8 +188,8 @@ export function CycleTaxJournalPanel({ cycle }: { cycle: CycleType }) {
           <Link href="/tax" className={styles.secondaryButton}>
             Buka Pajak
           </Link>
-          <Link href="/reports?tab=buku-besar" className={styles.secondaryButton}>
-            Buka Buku Besar
+          <Link href="/reports" className={styles.secondaryButton}>
+            Buka Laporan
           </Link>
           <button
             type="button"

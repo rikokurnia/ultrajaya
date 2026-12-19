@@ -7,7 +7,8 @@ export type PengeluaranTab =
 export type PurchasingDocType = "fpbb" | "rfq" | "po";
 
 export type PeriodOption = "30d" | "7d" | "90d";
-export type PayablesDateOption = "2026-11-16" | "2026-11-30" | "2026-10-31";
+/** Tanggal posisi utang (YYYY-MM-DD), dipilih lewat kalender. */
+export type PayablesDateOption = string;
 
 export type TaskStatus = "Sedang berjalan" | "Perlu ditinjau" | "Belum dimulai";
 
@@ -192,6 +193,8 @@ export interface PurchaseOrderRecord {
   requestNumber: string;
   rfqNumber: string;
   dateLabel: string;
+  /** Tanggal PO (YYYY-MM-DD) dari backend, untuk grafik tren bulanan. */
+  dateIso?: string;
   warehouseName: string;
   paymentTerms: string;
   deliveryTerms: string;
@@ -1949,7 +1952,13 @@ export function computePayablesSnapshot(
       amount: inv.remainingAmount,
     }));
 
-  const meta = PAYABLES_DATE_ADJUSTMENTS[dateKey];
+  const meta = PAYABLES_DATE_ADJUSTMENTS[dateKey] ?? {
+    label: new Date(`${dateKey}T00:00:00`).toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+  };
 
   return {
     key: dateKey,

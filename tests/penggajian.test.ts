@@ -140,20 +140,21 @@ test("pay period advances cleanly from Perlu Perhitungan to Selesai with GL jour
 
   period = advancePayPeriodRecord(period, "Admin Demo");
   assert.equal(period.stage, "Menunggu Persetujuan");
-  assert.equal(actionLabelForPayPeriodStage(period.stage), "Setujui Periode");
+  assert.equal(
+    actionLabelForPayPeriodStage(period.stage),
+    "Setujui & Posting Jurnal",
+  );
 
+  // Revisi: manajer menyetujui sekaligus memposting jurnal, lalu menunggu pencairan.
   period = advancePayPeriodRecord(period, "Admin Demo");
   assert.equal(period.stage, "Menunggu Pencairan");
   assert.equal(period.approvalStatus, "Disetujui");
+  assert.equal(period.journalPostingStatus, "Terposting");
   assert.equal(actionLabelForPayPeriodStage(period.stage), "Proses Pencairan");
 
   period = advancePayPeriodRecord(period, "Admin Demo");
-  assert.equal(period.stage, "Menunggu Posting Jurnal");
-  assert.equal(period.disbursementStatus, "Telah Dicairkan");
-  assert.equal(actionLabelForPayPeriodStage(period.stage), "Posting Jurnal");
-
-  period = advancePayPeriodRecord(period, "Admin Demo");
   assert.equal(period.stage, "Selesai");
+  assert.equal(period.disbursementStatus, "Telah Dicairkan");
   assert.equal(period.journalPostingStatus, "Terposting");
   assert.ok(period.journalNumber?.startsWith("JRN-"));
   assert.equal(actionLabelForPayPeriodStage(period.stage), null);

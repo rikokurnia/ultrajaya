@@ -4,9 +4,16 @@ import { ReportsPage } from "@/features/reports/overview/page";
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ cycle?: string; view?: string; doc?: string }>;
 }) {
   const user = await requireUser("/reports");
-  const { tab } = await searchParams;
-  return <ReportsPage user={user} initialTab={tab} />;
+  const { cycle, view, doc } = await searchParams;
+  return (
+    <ReportsPage
+      user={user}
+      initialCycle={cycle}
+      initialView={view}
+      initialDocument={doc}
+    />
+  );
 }

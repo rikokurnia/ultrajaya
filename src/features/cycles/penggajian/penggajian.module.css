@@ -1031,6 +1031,72 @@
   padding-top: 6px;
 }
 
+.journalEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid #d5e0f2;
+  border-radius: 10px;
+  background: #f9fbff;
+}
+
+.journalEditorHeader,
+.journalEditorActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.journalFormGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.journalField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #081e50;
+}
+
+.journalField input,
+.journalAmountInput {
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #b7c8e6;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #081e50;
+  font-size: 14px;
+}
+
+.journalAmountInput {
+  width: 130px;
+}
+
+.journalError {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #f0b4b4;
+  border-radius: 8px;
+  background: #fff3f3;
+  color: #9c2525;
+  font-size: 13px;
+}
+
+.journalEmpty {
+  padding: 12px;
+  color: #46597d;
+  font-size: 13px;
+}
+
 @media (max-width: 1120px) {
   .timelineList {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1096,6 +1162,10 @@
   }
 
   .metaGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .journalFormGrid {
     grid-template-columns: 1fr;
   }
 }

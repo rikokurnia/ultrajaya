@@ -51,7 +51,7 @@ export async function signOut() {
     const baseUrl =
       (process.env.NEXT_PUBLIC_API_URL ||
         process.env.BE_API_URL ||
-        "https://backend-ultrajaya.vercel.app")
+        "https://backend-sia.vercel.app")
         .trim()
         .replace(/\/+$/, "");
 

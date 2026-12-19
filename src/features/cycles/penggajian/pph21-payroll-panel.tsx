@@ -118,7 +118,10 @@ export function Pph21PayrollPanel({
   const defaultBulan = Number(defaultBulanStr) || 11;
 
   const canSeeAmounts = canViewPayrollAmounts(user);
-  const canDisburseTax = canDuty(user, "penggajian", "payroll:disburse");
+  // Pembayaran PPh 21 milik Keuangan; backend juga mewajibkan role FINANCE_STAFF
+  // serta tax:approve + tax:pay di siklus perpajakan.
+  const canDisburseTax =
+    user.role === "FINANCE_STAFF" && canDuty(user, "penggajian", "payroll:disburse");
 
   // Payroll list state
   const [payrollRows, setPayrollRows] = useState<PayrollRow[]>([]);
@@ -194,7 +197,10 @@ export function Pph21PayrollPanel({
       try {
         const json = await resPayment.value.json();
         if (!resPayment.value.ok) {
-          nextPaymentError = json.error || json.message || "Gagal memuat pembayaran PPh 21";
+          nextPaymentError =
+            resPayment.value.status === 403
+              ? "Riwayat pembayaran PPh 21 hanya dapat dilihat oleh Keuangan (akses pajak)."
+              : json.error || json.message || "Gagal memuat pembayaran PPh 21";
         } else {
           nextPaymentRows = Array.isArray(json.data) ? json.data : [];
         }
@@ -211,7 +217,10 @@ export function Pph21PayrollPanel({
       try {
         const json = await resLaporan.value.json();
         if (!resLaporan.value.ok) {
-          nextLaporanError = json.error || json.message || "Gagal memuat laporan PPh 21";
+          nextLaporanError =
+            resLaporan.value.status === 403
+              ? "Laporan rekap PPh 21 hanya dapat dilihat oleh Keuangan (akses pajak)."
+              : json.error || json.message || "Gagal memuat laporan PPh 21";
         } else {
           nextLaporan = json.data ?? null;
         }
@@ -357,6 +366,7 @@ export function Pph21PayrollPanel({
             </h2>
             <p className={styles.cardSubtitle}>
               Menampilkan gaji pokok, tunjangan, gaji kotor, rincian BPJS perusahaan &amp; karyawan, potongan PPh 21, total potongan, dan gaji bersih langsung dari backend.
+              {" "}Data ini dikelola HR &amp; Payroll; Keuangan dan Manajer hanya dapat melihat.
             </p>
           </div>
           <button
@@ -606,6 +616,12 @@ export function Pph21PayrollPanel({
           >
             {actionError}
           </div>
+        )}
+
+        {!canDisburseTax && (
+          <p className={styles.cardSubtitle} style={{ marginBottom: 12 }}>
+            Pencatatan dan pelunasan pembayaran PPh 21 hanya dapat dilakukan oleh Keuangan.
+          </p>
         )}
 
         {canDisburseTax && (

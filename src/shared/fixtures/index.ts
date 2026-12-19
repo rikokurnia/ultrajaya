@@ -82,7 +82,7 @@ export const masterFixtures = {
     },
     {
       id: FIXTURE_IDS.materials.cartons,
-      code: "PK-001",
+      code: "RM-006",
       name: "Packaging Cartons",
       unit: "pcs",
       minimum: "1500000",

@@ -345,6 +345,25 @@
   background: #ffffffd9;
   overflow: hidden;
 }
+.reportCyclePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 20px;
+}
+.reportCyclePanel > .reportTabs {
+  margin-top: 0;
+}
+.reportModeSwitch {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.reportDocumentPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 .reportTabs button {
   position: relative;
   background: transparent;
@@ -849,6 +868,10 @@
     grid-template-columns: repeat(4, minmax(114px, 1fr));
     overflow-x: auto;
   }
+  .reportCyclePanel {
+    gap: 14px;
+    margin-top: 16px;
+  }
   .reportTabs button {
     font-size: 13px;
     min-height: 50px;
@@ -926,5 +949,65 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+
+/* Segmented control halaman Laporan: Laporan | Jurnal | Laporan Keuangan */
+.reportNav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+}
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #e8f0fe;
+  border: 1px solid var(--foundation-border);
+}
+.segmentedButton {
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #3c4b6b;
+  background: transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.segmentedButton:hover:not([aria-pressed="true"]):not([aria-selected="true"]) {
+  background: #d6e4fb;
+  color: #102b55;
+}
+.segmentedButton[aria-pressed="true"],
+.segmentedButton[aria-selected="true"] {
+  background: #0755c9;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(7, 85, 201, 0.22);
+}
+.segmentedButton:focus-visible {
+  outline: 3px solid #0755c9;
+  outline-offset: 2px;
+}
+.reportNavHint {
+  font-size: 13px;
+  color: #3c4b6b;
+}
+@media (max-width: 640px) {
+  .segmented {
+    width: 100%;
+  }
+  .segmentedButton {
+    flex: 1 1 auto;
+    text-align: center;
   }
 }

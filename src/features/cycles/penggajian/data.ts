@@ -47,6 +47,7 @@ export type PayPeriodActionLabel =
   | "Hitung Gaji"
   | "Tinjau Perhitungan"
   | "Setujui Periode"
+  | "Setujui & Posting Jurnal"
   | "Proses Pencairan"
   | "Posting Jurnal";
 
@@ -170,8 +171,10 @@ export function canExecutePayPeriodAction(
     case "Menunggu Tinjauan":
       return can(actor, "payroll:review");
     case "Menunggu Persetujuan":
+      // Manajer penggajian menyetujui sekaligus memposting jurnal akrual.
       return (
         can(actor, "payroll:approve") &&
+        can(actor, "journals:post") &&
         actor.id !== (creatorId || "demo_hr_payroll_staff")
       );
     case "Menunggu Pencairan":
@@ -192,7 +195,7 @@ export function actionLabelForPayPeriodStage(
     case "Menunggu Tinjauan":
       return "Tinjau Perhitungan";
     case "Menunggu Persetujuan":
-      return "Setujui Periode";
+      return "Setujui & Posting Jurnal";
     case "Menunggu Pencairan":
       return "Proses Pencairan";
     case "Menunggu Posting Jurnal":
@@ -368,10 +371,10 @@ export const PAYROLL_PERIOD_OPTIONS: readonly {
   key: PayrollPeriodKey;
   label: string;
 }[] = [
+  { key: "2026-12", label: "Desember 2026" },
   { key: "2026-11", label: "November 2026" },
   { key: "2026-10", label: "Oktober 2026" },
   { key: "2026-09", label: "September 2026" },
-  { key: "2026-12", label: "Desember 2026 (Draf)" },
 ];
 
 export const PAYROLL_TREND_SERIES: readonly PayrollTrendPoint[] = [
@@ -1787,13 +1790,18 @@ export function advancePayPeriodRecord(
               : step,
         ),
       };
-    case "Menunggu Persetujuan":
+    case "Menunggu Persetujuan": {
+      // Manajer penggajian menyetujui sekaligus memposting jurnal akrual.
+      const journalNum = period.journalNumber ?? `JRN-PAY-${period.periodKey.replace("-", "")}`;
       return {
         ...period,
         stage: "Menunggu Pencairan",
         approvalStatus: "Disetujui",
         disbursementStatus: "Menunggu",
-        summaryNote: `Periode gaji ${period.name} telah disetujui oleh ${actorName}; siap diproses pencairan transfer bank oleh Treasury.`,
+        journalPostingStatus: "Terposting",
+        journalNumber: journalNum,
+        journalPostedDate: nowLabel,
+        summaryNote: `Periode gaji ${period.name} disetujui oleh ${actorName} dan jurnal ${journalNum} terposting ke Buku Besar; menunggu pencairan oleh Keuangan.`,
         timeline: period.timeline.map((step, idx) =>
           idx === 2
             ? {
@@ -1811,14 +1819,15 @@ export function advancePayPeriodRecord(
               : step,
         ),
       };
+    }
     case "Menunggu Pencairan":
       return {
         ...period,
-        stage: "Menunggu Posting Jurnal",
+        stage: "Selesai",
         approvalStatus: "Disetujui",
         disbursementStatus: "Telah Dicairkan",
-        journalPostingStatus: "Menunggu",
-        summaryNote: `Pencairan gaji bersih ${formatRupiahFull(period.netPay)} telah diproses oleh ${actorName} dan slip gaji ESS diterbitkan; menunggu posting jurnal ke Buku Besar.`,
+        journalPostingStatus: "Terposting",
+        summaryNote: `Pencairan gaji bersih ${formatRupiahFull(period.netPay)} telah diproses oleh ${actorName}, slip gaji ESS diterbitkan, dan jurnal pembayaran terposting.`,
         timeline: period.timeline.map((step, idx) =>
           idx === 3
             ? {

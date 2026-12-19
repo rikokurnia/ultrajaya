@@ -31,6 +31,7 @@ import {
   type SubStageStatus,
   type TaskQueueStatus,
 } from "./data";
+import { DEPARTEMEN_OPTIONS } from "./payroll-api";
 import styles from "./penggajian.module.css";
 
 function DrawerShell({
@@ -68,6 +69,17 @@ function DrawerShell({
     </Dialog.Root>
   );
 }
+
+/** Jabatan baku per departemen agar data karyawan seragam. */
+const JABATAN_BY_DEPARTEMEN: Record<string, readonly string[]> = {
+  Keuangan: ["Staf Akuntansi", "Staf Keuangan", "Kasir", "Manajer Keuangan"],
+  "SDM & Penggajian": ["Staf HR", "Staf Payroll", "Manajer SDM"],
+  Produksi: ["Operator Proses UHT", "Operator Pengemasan", "Supervisor Produksi", "Staf PPIC", "Manajer Produksi"],
+  "Quality Control": ["Analis QC", "Supervisor QC"],
+  "Operasional & Gudang": ["Staf Gudang", "Operator Forklift", "Supervisor Gudang"],
+  Penjualan: ["Staf Penjualan", "Supervisor Penjualan", "Manajer Penjualan"],
+  "Teknologi Informasi": ["Staf TI", "Manajer TI"],
+};
 
 export function TaskStatusPill({ status }: { status: TaskQueueStatus }) {
   const cls =
@@ -164,11 +176,11 @@ export function CreateEmployeeDrawer({
     ptkpStatus: string;
     bpjsKesehatanNumber: string;
     bpjsKetenagakerjaanNumber: string;
-  }) => void;
+  }) => Promise<void>;
 }) {
   const canManage = canManageEmployees(user);
   const [name, setName] = useState("");
-  const [department, setDepartment] = useState("Produksi UHT");
+  const [department, setDepartment] = useState<string>(DEPARTEMEN_OPTIONS[2].name);
   const [roleTitle, setRoleTitle] = useState("Operator Proses UHT");
   const [employmentType, setEmploymentType] = useState<EmploymentType>("Tetap");
   const [baseSalaryInput, setBaseSalaryInput] = useState("7000000");
@@ -180,17 +192,38 @@ export function CreateEmployeeDrawer({
   const [bpjsKesehatanNumber, setBpjsKesehatanNumber] = useState("");
   const [bpjsKetenagakerjaanNumber, setBpjsKetenagakerjaanNumber] =
     useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canManage) return;
+    if (!canManage || submitting) return;
     if (!name.trim()) {
       setError("Masukkan nama lengkap karyawan.");
       return;
     }
     if (!roleTitle.trim()) {
       setError("Masukkan jabatan karyawan.");
+      return;
+    }
+    if (!/^[A-Za-z .,'-]{3,}$/.test(name.trim())) {
+      setError("Nama hanya boleh huruf, minimal 3 karakter.");
+      return;
+    }
+    if (!/^\d{8,20}$/.test(bankAccountNumber.trim())) {
+      setError("Nomor rekening wajib diisi, 8–20 digit angka.");
+      return;
+    }
+    if (npwpNumber.trim() && !/^\d{15,16}$/.test(npwpNumber.replaceAll(/[.\-\s]/g, ""))) {
+      setError("NPWP harus 15 atau 16 digit angka.");
+      return;
+    }
+    if (!/^\d{13}$/.test(bpjsKesehatanNumber.trim())) {
+      setError("Nomor BPJS Kesehatan wajib diisi, 13 digit angka.");
+      return;
+    }
+    if (!/^\d{11}$/.test(bpjsKetenagakerjaanNumber.trim())) {
+      setError("Nomor BPJS Ketenagakerjaan wajib diisi, 11 digit angka.");
       return;
     }
     const baseSalary = Number(baseSalaryInput.replaceAll(/[^0-9]/g, ""));
@@ -202,26 +235,35 @@ export function CreateEmployeeDrawer({
       return;
     }
     setError(null);
-    onCreateEmployee({
-      name: name.trim(),
-      department,
-      roleTitle: roleTitle.trim(),
-      employmentType,
-      baseSalary,
-      fixedAllowance: Number.isFinite(fixedAllowance) ? fixedAllowance : 0,
-      bankName,
-      bankAccountNumber: bankAccountNumber.trim(),
-      npwpNumber: npwpNumber.trim(),
-      ptkpStatus,
-      bpjsKesehatanNumber: bpjsKesehatanNumber.trim(),
-      bpjsKetenagakerjaanNumber: bpjsKetenagakerjaanNumber.trim(),
-    });
-    setName("");
-    setBankAccountNumber("");
-    setNpwpNumber("");
-    setBpjsKesehatanNumber("");
-    setBpjsKetenagakerjaanNumber("");
-    onOpenChange(false);
+    setSubmitting(true);
+    try {
+      await onCreateEmployee({
+        name: name.trim(),
+        department,
+        roleTitle: roleTitle.trim(),
+        employmentType,
+        baseSalary,
+        fixedAllowance: Number.isFinite(fixedAllowance) ? fixedAllowance : 0,
+        bankName,
+        bankAccountNumber: bankAccountNumber.trim(),
+        npwpNumber: npwpNumber.trim(),
+        ptkpStatus,
+        bpjsKesehatanNumber: bpjsKesehatanNumber.trim(),
+        bpjsKetenagakerjaanNumber: bpjsKetenagakerjaanNumber.trim(),
+      });
+      setName("");
+      setBankAccountNumber("");
+      setNpwpNumber("");
+      setBpjsKesehatanNumber("");
+      setBpjsKetenagakerjaanNumber("");
+      onOpenChange(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Gagal menyimpan data karyawan.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -255,17 +297,17 @@ export function CreateEmployeeDrawer({
               Departemen
               <select
                 value={department}
-                onChange={(e) => setDepartment(e.target.value)}
+                onChange={(e) => {
+                  setDepartment(e.target.value);
+                  setRoleTitle(JABATAN_BY_DEPARTEMEN[e.target.value]?.[0] ?? "");
+                }}
                 disabled={!canManage}
               >
-                <option value="Produksi UHT">Produksi UHT</option>
-                <option value="Quality Control">Quality Control</option>
-                <option value="Gudang & Logistik">Gudang &amp; Logistik</option>
-                <option value="Teknik & Utilitas">Teknik &amp; Utilitas</option>
-                <option value="Keuangan & Akuntansi">
-                  Keuangan &amp; Akuntansi
-                </option>
-                <option value="HR & Umum">HR &amp; Umum</option>
+                {DEPARTEMEN_OPTIONS.map((d) => (
+                  <option key={d.id} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
               </select>
             </label>
             <label>
@@ -285,13 +327,18 @@ export function CreateEmployeeDrawer({
           </div>
           <label>
             Jabatan
-            <input
-              type="text"
+            <select
               value={roleTitle}
               onChange={(e) => setRoleTitle(e.target.value)}
               disabled={!canManage}
               required
-            />
+            >
+              {(JABATAN_BY_DEPARTEMEN[department] ?? []).map((title) => (
+                <option key={title} value={title}>
+                  {title}
+                </option>
+              ))}
+            </select>
           </label>
           <div className={styles.metaGrid}>
             <label>
@@ -401,15 +448,16 @@ export function CreateEmployeeDrawer({
               type="button"
               className={styles.secondaryButton}
               onClick={() => onOpenChange(false)}
+              disabled={submitting}
             >
               Tutup
             </button>
             <button
               type="submit"
               className={styles.primaryButton}
-              disabled={!canManage}
+              disabled={!canManage || submitting}
             >
-              Simpan Karyawan
+              {submitting ? "Menyimpan..." : "Simpan Karyawan"}
             </button>
           </div>
         </form>
@@ -436,7 +484,7 @@ export function EmployeeDetailDrawer({
       bpjsKesehatanNumber: string;
       bpjsKetenagakerjaanNumber: string;
     },
-  ) => void;
+  ) => Promise<void>;
 }) {
   const [bankName, setBankName] = useState("BCA");
   const [bankAccountNumber, setBankAccountNumber] = useState("");
@@ -445,6 +493,7 @@ export function EmployeeDetailDrawer({
   const [bpjsKetenagakerjaanNumber, setBpjsKetenagakerjaanNumber] =
     useState("");
   const [prevEmpId, setPrevEmpId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (employee && employee.id !== prevEmpId) {
@@ -466,9 +515,9 @@ export function EmployeeDetailDrawer({
   const canSeeFullBank = canViewFullBankDetails(user);
   const needsCompletion = employee.readinessStatus === "Data Belum Lengkap";
 
-  function handleCompleteSubmit(e: React.FormEvent) {
+  async function handleCompleteSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!employee || !canManage || !canSeeFullBank) return;
+    if (!employee || !canManage || !canSeeFullBank || submitting) return;
     if (
       !bankAccountNumber.trim() ||
       !npwpNumber.trim() ||
@@ -481,14 +530,23 @@ export function EmployeeDetailDrawer({
       return;
     }
     setError(null);
-    onCompleteEmployeeData(employee.id, {
-      bankName,
-      bankAccountNumber: bankAccountNumber.trim(),
-      npwpNumber: npwpNumber.trim(),
-      bpjsKesehatanNumber: bpjsKesehatanNumber.trim(),
-      bpjsKetenagakerjaanNumber: bpjsKetenagakerjaanNumber.trim(),
-    });
-    onOpenChange(false);
+    setSubmitting(true);
+    try {
+      await onCompleteEmployeeData(employee.id, {
+        bankName,
+        bankAccountNumber: bankAccountNumber.trim(),
+        npwpNumber: npwpNumber.trim(),
+        bpjsKesehatanNumber: bpjsKesehatanNumber.trim(),
+        bpjsKetenagakerjaanNumber: bpjsKetenagakerjaanNumber.trim(),
+      });
+      onOpenChange(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Gagal memperbarui data karyawan.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -694,15 +752,16 @@ export function EmployeeDetailDrawer({
                 type="button"
                 className={styles.secondaryButton}
                 onClick={() => onOpenChange(false)}
+                disabled={submitting}
               >
                 Tutup
               </button>
               <button
                 type="submit"
                 className={styles.primaryButton}
-                disabled={!canManage}
+                disabled={!canManage || submitting}
               >
-                Simpan &amp; Tandai Siap Diproses
+                {submitting ? "Menyimpan..." : "Simpan & Tandai Siap Diproses"}
               </button>
             </div>
           </form>
@@ -736,12 +795,14 @@ export function AttendanceReviewDrawer({
     hoursWorked: number,
     overtimeHours: number,
     note: string,
-  ) => void;
+  ) => Promise<void>;
 }) {
   const [hoursInput, setHoursInput] = useState("168");
   const [overtimeInput, setOvertimeInput] = useState("12");
   const [resolutionNote, setResolutionNote] = useState("");
   const [prevId, setPrevId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (record && record.id !== prevId) {
     setPrevId(record.id);
@@ -750,6 +811,7 @@ export function AttendanceReviewDrawer({
     setResolutionNote(
       "Log mesin presensi dan SPKL telah dicocokkan oleh Supervisor & HRD; dinyatakan valid untuk penggajian.",
     );
+    setError(null);
   }
 
   if (!record) return null;
@@ -757,18 +819,28 @@ export function AttendanceReviewDrawer({
   const canReview = canReviewAttendance(user);
   const needsReview = record.correctionStatus !== "Terverifikasi";
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!record || !canReview) return;
+    if (!record || !canReview || submitting) return;
     const hw = Math.max(0, Number(hoursInput) || record.hoursWorked);
     const ot = Math.max(0, Number(overtimeInput) || record.overtimeHours);
-    onVerifyAttendance(
-      record.id,
-      hw,
-      ot,
-      resolutionNote.trim() || record.anomalyNote,
-    );
-    onOpenChange(false);
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onVerifyAttendance(
+        record.id,
+        hw,
+        ot,
+        resolutionNote.trim() || record.anomalyNote,
+      );
+      onOpenChange(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Gagal memverifikasi absensi.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -855,20 +927,28 @@ export function AttendanceReviewDrawer({
                 disabled={!canReview}
               />
             </label>
+            {error && (
+              <p className="field-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className={styles.drawerActions}>
               <button
                 type="button"
                 className={styles.secondaryButton}
                 onClick={() => onOpenChange(false)}
+                disabled={submitting}
               >
                 Tutup
               </button>
               <button
                 type="submit"
                 className={styles.primaryButton}
-                disabled={!canReview}
+                disabled={!canReview || submitting}
               >
-                Setujui &amp; Verifikasi Absensi
+                {submitting
+                  ? "Memverifikasi..."
+                  : "Setujui & Verifikasi Absensi"}
               </button>
             </div>
           </form>
@@ -1056,12 +1136,20 @@ export function PayPeriodActionDrawer({
   onOpenChange,
   user,
   onAdvancePeriod,
+  pendingCalculation = [],
+  onCalculatePending,
 }: {
   period: PayPeriodRecord | null;
   onOpenChange: (open: boolean) => void;
   user: User;
-  onAdvancePeriod: (periodId: string) => void;
+  onAdvancePeriod: (periodId: string) => Promise<void>;
+  /** Karyawan dengan absensi terverifikasi yang belum punya draft gaji. */
+  pendingCalculation?: Array<{ id_karyawan: number; nama: string }>;
+  onCalculatePending?: (periodId: string) => Promise<void>;
 }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   if (!period) return null;
 
   const actionLabel = actionLabelForPayPeriodStage(period.stage);
@@ -1207,6 +1295,14 @@ export function PayPeriodActionDrawer({
           </div>
         )}
 
+        {period.stage !== "Perlu Perhitungan" && pendingCalculation.length > 0 && (
+          <div className={styles.drawerNotice} role="status">
+            Absensi {pendingCalculation.length} karyawan sudah terverifikasi tetapi
+            gajinya belum dihitung:{" "}
+            <strong>{pendingCalculation.map((k) => k.nama).join(", ")}</strong>.
+          </div>
+        )}
+
         {actionLabel && !canExecute && (
           <div className={styles.drawerNotice} role="status">
             Tindakan <strong>{actionLabel}</strong> diotorisasi sesuai pemisahan
@@ -1215,10 +1311,16 @@ export function PayPeriodActionDrawer({
           </div>
         )}
 
+        {error && (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        )}
+
         <div className={styles.drawerActions}>
           {period.journalNumber && canSeeGl && (
             <Link
-              href={`/finance/journals?search=${encodeURIComponent(period.journalNumber)}`}
+              href={"/reports?cycle=penggajian&view=jurnal&doc=payroll-accrual"}
               className={styles.secondaryButton}
             >
               Buka Jurnal {period.journalNumber} di Buku Besar
@@ -1227,21 +1329,64 @@ export function PayPeriodActionDrawer({
           <button
             type="button"
             className={styles.secondaryButton}
-            onClick={() => onOpenChange(false)}
+            onClick={() => {
+              setError(null);
+              onOpenChange(false);
+            }}
+            disabled={submitting}
           >
             Tutup
           </button>
+          {period.stage !== "Perlu Perhitungan" &&
+            pendingCalculation.length > 0 &&
+            onCalculatePending && (
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={
+                  !canExecutePayPeriodAction(user, "Perlu Perhitungan") || submitting
+                }
+                onClick={async () => {
+                  setError(null);
+                  setSubmitting(true);
+                  try {
+                    await onCalculatePending(period.id);
+                    onOpenChange(false);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Gagal menghitung gaji.",
+                    );
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              >
+                Hitung Gaji Karyawan Baru ({pendingCalculation.length})
+              </button>
+            )}
           {actionLabel && (
             <button
               type="button"
               className={styles.primaryButton}
-              disabled={!canExecute}
-              onClick={() => {
-                onAdvancePeriod(period.id);
-                onOpenChange(false);
+              disabled={!canExecute || submitting}
+              onClick={async () => {
+                setError(null);
+                setSubmitting(true);
+                try {
+                  await onAdvancePeriod(period.id);
+                  onOpenChange(false);
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Gagal memproses periode penggajian.",
+                  );
+                } finally {
+                  setSubmitting(false);
+                }
               }}
             >
-              {actionLabel}
+              {submitting ? "Memproses..." : actionLabel}
             </button>
           )}
         </div>

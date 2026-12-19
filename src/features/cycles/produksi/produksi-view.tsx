@@ -1,14 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Search } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { AlertTriangle, Search, X } from "lucide-react";
 import type { User } from "@/shared/contracts/auth";
 import { can } from "@/lib/auth/permissions";
 import foundationStyles from "@/components/foundation.module.css";
 import {
-  INITIAL_BATCHES,
-  INITIAL_MRP_SUMMARY,
-  INITIAL_PRODUCTION_ORDERS,
   PRODUCT_CATALOG,
   PRODUKSI_TABS,
   computeBatchTotalCost,
@@ -20,6 +24,7 @@ import {
   mapProductionOrderFromApi,
   mapProductionBatchFromApi,
   mapMrpRequirementFromApi,
+  PRODUCTION_UNITS,
   type BatchStatus,
   type GudangHppViewOption,
   type HppAuditStatus,
@@ -30,6 +35,7 @@ import {
   type ProductionBatchRecord,
   type ProductionOrderRecord,
   type ProductionOrderStatus,
+  type ProductionUnit,
   type ProductionTaskItem,
   type SummarySeriesDataset,
   type ProduksiTab,
@@ -56,6 +62,42 @@ import {
   WarehouseBatchDrawer,
 } from "./drawers";
 import styles from "./produksi.module.css";
+import { BomManager, MATERIAL_UNITS, useBahanMaster } from "./bom-manager";
+
+const PRODUCTION_LINE_OPTIONS = [
+  "Lini Aseptik UHT 1",
+  "Lini Aseptik UHT 2",
+  "Lini Minuman Ringan 1",
+  "Lini Minuman Ringan 2",
+] as const;
+
+const FPBB_PRIORITIES = ["Tinggi", "Normal", "Rendah"] as const;
+
+/** Meminta PPIC memilih lini produksi (1–4); null bila dibatalkan. */
+function promptProductionLine(defaultLine: string): string | null {
+  const list = PRODUCTION_LINE_OPTIONS.map((line, index) => `${index + 1}. ${line}`).join("\n");
+  const defaultIndex = Math.max(0, PRODUCTION_LINE_OPTIONS.indexOf(defaultLine as (typeof PRODUCTION_LINE_OPTIONS)[number])) + 1;
+  const input = window.prompt(`Pilih lini produksi (masukkan nomor):\n${list}`, String(defaultIndex));
+  if (input === null) return null;
+  const line = PRODUCTION_LINE_OPTIONS[Number(input.trim()) - 1];
+  if (!line) {
+    window.alert("Nomor lini produksi tidak valid.");
+    return null;
+  }
+  return line;
+}
+
+/** Meminta kode MPS; kosong berarti dibentuk otomatis oleh sistem. */
+function promptMpsCode(defaultCode: string): string | null {
+  const input = window.prompt("Kode MPS (kosongkan agar dibuat otomatis):", defaultCode);
+  if (input === null) return null;
+  const code = input.trim().toUpperCase();
+  if (code && !/^[A-Z0-9-]{3,60}$/.test(code)) {
+    window.alert("Kode MPS hanya boleh huruf, angka, dan tanda - (3–60 karakter).");
+    return null;
+  }
+  return code;
+}
 
 function normalizeTab(raw?: string): ProduksiTab {
   if (
@@ -129,6 +171,7 @@ type RencanaProduksi = {
   id_bom: string;
   periode: string;
   target_produksi: number;
+  satuan?: ProductionUnit | null;
   status_rencana: string;
   bom?: {
     id_bom: string;
@@ -150,6 +193,86 @@ type BomOption = {
     product_name: string;
   } | null;
 };
+
+type StockShortage = {
+  bahan_id: string;
+  nama_bahan: string;
+  satuan: string;
+  jumlah_dibutuhkan: number;
+  stok_tersedia: number;
+  kekurangan: number;
+};
+
+const MONTH_NAMES_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+function createPlanningPeriods(now = new Date()): string[] {
+  return Array.from({ length: 18 }, (_, offset) => {
+    const monthIndex = now.getMonth() + offset;
+    const year = now.getFullYear() + Math.floor(monthIndex / 12);
+    return [1, 2, 3, 4].map(
+      (week) => `${MONTH_NAMES_ID[monthIndex % 12]} ${year} - Week ${week}`,
+    );
+  }).flat();
+}
+
+function toRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function parseStockShortages(value: unknown): StockShortage[] {
+  if (!Array.isArray(value)) {
+    throw new Error("Respons pemeriksaan stok tidak memiliki detail bahan.");
+  }
+
+  return value.map((entry) => {
+    const item = toRecord(entry);
+    const required = Number(item?.jumlah_dibutuhkan);
+    const available = Number(item?.stok_tersedia);
+    const shortage = Number(item?.kekurangan);
+    const materialId = item?.bahan_id;
+    const materialName = item?.nama_bahan;
+    const unit = item?.satuan;
+
+    if (
+      typeof materialId !== "string" ||
+      typeof materialName !== "string" ||
+      typeof unit !== "string" ||
+      !Number.isFinite(required) ||
+      !Number.isFinite(available) ||
+      !Number.isFinite(shortage) ||
+      required < 0 ||
+      available < 0 ||
+      shortage <= 0
+    ) {
+      throw new Error("Respons pemeriksaan stok berisi data yang tidak valid.");
+    }
+
+    return {
+      bahan_id: materialId,
+      nama_bahan: materialName,
+      satuan: unit,
+      jumlah_dibutuhkan: required,
+      stok_tersedia: available,
+      kekurangan: shortage,
+    };
+  });
+}
 
 
 function mapOrderBahanRecord(raw: unknown, index: number): OrderBahanRecord | null {
@@ -332,103 +455,185 @@ export function ProduksiView({
   );
 
   const [creatingPrdFor, setCreatingPrdFor] = useState<number | null>(null);
-  async function createPrdFromRencana(
-  rencana: RencanaProduksi,
-) {
-  const input = window.prompt(
-    `Masukkan target PRD untuk ${rencana.id_bom} (maksimal target MPS: ${formatNumberId(rencana.target_produksi)})`,
-  );
+  async function editMpsDetails(order: ProductionOrderRecord) {
+    const mpsCode = promptMpsCode(order.mpsCode === "-" ? "" : order.mpsCode);
+    if (mpsCode === null) return;
+    const productionLine = promptProductionLine(order.productionLine);
+    if (productionLine === null) return;
 
-  if (input === null) return;
-
-  const target = Number(input);
-
-  if (!Number.isFinite(target) || target <= 0) {
-    window.alert("Target PRD harus berupa angka lebih dari 0.");
-    return;
-  }
-
-  setCreatingPrdFor(rencana.id_rencana);
-
-  try {
-    const dateCode = new Date()
-      .toISOString()
-      .slice(2, 7)
-      .replace("-", "");
-
-    const orderId =
-      `PRD-${dateCode}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-
-    const response = await fetch(
-      "/api/backend/produksi/orders",
-      {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
+    try {
+      const response = await fetch(
+        `/api/backend/produksi/orders/${encodeURIComponent(order.id)}`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(mpsCode ? { mps_code: mpsCode } : {}),
+            production_line: productionLine,
+          }),
         },
-        body: JSON.stringify({
-          id_order: orderId,
-          id_rencana: rencana.id_rencana,
-          target_quantity: target,
-          status_order: "Kekurangan bahan",
-        }),
-      },
-    );
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        result.message || "Gagal membuat Order Produksi.",
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.message || "Gagal memperbarui kode MPS dan lini produksi.");
+      }
+      setOrders((current) =>
+        current.map((item) =>
+          item.id === order.id
+            ? {
+                ...item,
+                mpsCode: mpsCode || item.mpsCode,
+                productionLine,
+              }
+            : item,
+        ),
+      );
+    } catch (error) {
+      window.alert(
+        error instanceof Error ? error.message : "Gagal memperbarui kode MPS dan lini produksi.",
       );
     }
-
-    const ordersResponse = await fetch(
-      "/api/backend/produksi/orders",
-      {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      },
-    );
-
-    const ordersResult = await ordersResponse.json();
-
-    if (!ordersResponse.ok || !Array.isArray(ordersResult.data)) {
-      throw new Error("PRD berhasil dibuat, tetapi daftar PRD gagal diperbarui.");
-    }
-
-    const mappedOrders = ordersResult.data
-      .map(mapProductionOrderFromApi)
-      .filter(
-        (order: ProductionOrderRecord | null): order is ProductionOrderRecord =>
-          order !== null,
-      );
-
-    setOrders(mappedOrders);
-    setOrdersUsingFallback(false);
-
-    window.alert(`PRD ${orderId} berhasil dibuat.`);
-  } catch (error) {
-    console.error("Create PRD Error:", error);
-
-    window.alert(
-      error instanceof Error
-        ? error.message
-        : "Gagal membuat PRD.",
-    );
-  } finally {
-    setCreatingPrdFor(null);
   }
-}
+
+  async function createPrdFromRencana(
+    rencana: RencanaProduksi,
+  ) {
+    const productName = rencana.bom?.products?.product_name;
+    const product = PRODUCT_CATALOG.find(
+      (item) => item.name.toLowerCase() === productName?.toLowerCase(),
+    );
+
+    if (!product) {
+      window.alert(
+        "Lini produksi belum dapat ditentukan dari katalog produk. Lengkapi data produk terlebih dahulu.",
+      );
+      return;
+    }
+
+    const input = window.prompt(
+      `Masukkan target PRD untuk ${rencana.id_bom} (maksimal target MPS: ${
+        formatQuantityWithUnit(
+          rencana.target_produksi,
+          rencana.satuan ?? "karton",
+        )
+      })`,
+    );
+
+    if (input === null) return;
+
+    const target = Number(input);
+
+    if (!Number.isFinite(target) || target <= 0) {
+      window.alert("Target PRD harus berupa angka lebih dari 0.");
+      return;
+    }
+
+    const shiftInput = window.prompt(
+      "Pilih shift produksi: masukkan 1 untuk Shift 1 (06:00–14:00) atau 2 untuk Shift 2 (14:00–22:00).",
+    );
+    if (shiftInput === null) return;
+
+    const shift = shiftInput.trim();
+    if (shift !== "1" && shift !== "2") {
+      window.alert("Shift harus dipilih sebagai 1 atau 2.");
+      return;
+    }
+    const shiftLabel =
+      shift === "1"
+        ? "Shift 1 (06:00–14:00)"
+        : "Shift 2 (14:00–22:00)";
+
+    const productionLine = promptProductionLine(product.defaultLine);
+    if (productionLine === null) return;
+
+    const mpsCode = promptMpsCode("");
+    if (mpsCode === null) return;
+
+    setCreatingPrdFor(rencana.id_rencana);
+
+    try {
+      const dateCode = new Date()
+        .toISOString()
+        .slice(2, 7)
+        .replace("-", "");
+
+      const orderId =
+        `PRD-${dateCode}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+      const response = await fetch(
+        "/api/backend/produksi/orders",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id_order: orderId,
+            id_rencana: rencana.id_rencana,
+            target_quantity: target,
+            production_line: productionLine,
+            ...(mpsCode ? { mps_code: mpsCode } : {}),
+            shift_label: shiftLabel,
+            status_order: "Kekurangan bahan",
+          }),
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || "Gagal membuat Order Produksi.",
+        );
+      }
+
+      const ordersResponse = await fetch(
+        "/api/backend/produksi/orders",
+        {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        },
+      );
+
+      const ordersResult = await ordersResponse.json();
+
+      if (!ordersResponse.ok || !Array.isArray(ordersResult.data)) {
+        throw new Error("PRD berhasil dibuat, tetapi daftar PRD gagal diperbarui.");
+      }
+
+      const mappedOrders = ordersResult.data
+        .map(mapProductionOrderFromApi)
+        .filter(
+          (order: ProductionOrderRecord | null): order is ProductionOrderRecord =>
+            order !== null,
+        );
+
+      setOrders(mappedOrders);
+      setOrdersUsingFallback(false);
+
+      window.alert(`PRD ${orderId} berhasil dibuat.`);
+    } catch (error) {
+      console.error("Create PRD Error:", error);
+
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Gagal membuat PRD.",
+      );
+    } finally {
+      setCreatingPrdFor(null);
+    }
+  }
   // Ringkasan filters
   const [period, setPeriod] = useState<PeriodOption>("30d");
   const [productFilter, setProductFilter] =
     useState<ProductFilterOption>("ALL");
 
   // Shared domain records across all 4 tabs
-  const [orders, setOrders] = useState<ProductionOrderRecord[]>(() => [...INITIAL_PRODUCTION_ORDERS]);
+  const [orders, setOrders] = useState<ProductionOrderRecord[]>([]);
   const [ordersUsingFallback, setOrdersUsingFallback] = useState(true);
   useEffect(() => {
     let cancelled = false;
@@ -485,12 +690,31 @@ const [rencanaLoading, setRencanaLoading] = useState(true);
 const [rencanaFormOpen, setRencanaFormOpen] = useState(false);
 const [rencanaSubmitting, setRencanaSubmitting] = useState(false);
 const [rencanaError, setRencanaError] = useState("");
+const [stockCheckState, setStockCheckState] = useState<
+  "idle" | "checking" | "available" | "shortage" | "error"
+>("idle");
+const [stockCheckError, setStockCheckError] = useState("");
+const [stockShortages, setStockShortages] = useState<StockShortage[]>([]);
+const [stockWarningOpen, setStockWarningOpen] = useState(false);
+const planningPeriods = useMemo(() => createPlanningPeriods(), []);
 
 const [rencanaForm, setRencanaForm] = useState({
   id_bom: "",
   periode: "",
   target_produksi: "",
+  satuan: "",
 });
+
+function updateRencanaStockField(
+  field: "id_bom" | "target_produksi" | "satuan",
+  value: string,
+) {
+  setRencanaForm((current) => ({ ...current, [field]: value }));
+  setStockCheckState("idle");
+  setStockCheckError("");
+  setStockShortages([]);
+  setStockWarningOpen(false);
+}
 
 const canManageRencana = can(user, "ppic:manage");
 
@@ -540,11 +764,79 @@ const fetchRencanaProduksi = useCallback(async () => {
 }, []);
 
 useEffect(() => {
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch updates view state
   void fetchRencanaProduksi();
 }, [fetchRencanaProduksi]);
 
+useEffect(() => {
+  const target = Number(rencanaForm.target_produksi);
+  if (
+    !rencanaFormOpen ||
+    !rencanaForm.id_bom ||
+    !Number.isFinite(target) ||
+    target <= 0 ||
+    !rencanaForm.satuan
+  ) {
+    return;
+  }
 
-  const [mrpItems, setMrpItems] = useState<MrpRequirementItem[]>(() => [...INITIAL_MRP_SUMMARY]);
+  const controller = new AbortController();
+  const timeout = setTimeout(async () => {
+    setStockCheckState("checking");
+    setStockCheckError("");
+
+    try {
+      const response = await fetch(
+        "/api/backend/produksi/rencana/validasi",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id_bom: rencanaForm.id_bom,
+            target_produksi: target,
+            satuan: rencanaForm.satuan,
+          }),
+          signal: controller.signal,
+        },
+      );
+      const result = toRecord(await response.json());
+      const message =
+        typeof result?.message === "string"
+          ? result.message
+          : "Gagal memeriksa ketersediaan bahan baku.";
+
+      if (!response.ok) throw new Error(message);
+
+      const data = toRecord(result?.data);
+      const shortages = parseStockShortages(data?.shortages);
+      setStockShortages(shortages);
+      setStockCheckState(shortages.length > 0 ? "shortage" : "available");
+      setStockWarningOpen(shortages.length > 0);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setStockCheckState("error");
+      setStockCheckError(
+        error instanceof Error
+          ? error.message
+          : "Gagal memeriksa ketersediaan bahan baku.",
+      );
+    }
+  }, 350);
+
+  return () => {
+    clearTimeout(timeout);
+    controller.abort();
+  };
+}, [
+  rencanaForm.id_bom,
+  rencanaFormOpen,
+  rencanaForm.satuan,
+  rencanaForm.target_produksi,
+]);
+
+
+  const [mrpItems, setMrpItems] = useState<MrpRequirementItem[]>([]);
   const [mrpUsingFallback, setMrpUsingFallback] = useState(true);
   useEffect(() => {
     let cancelled = false;
@@ -583,7 +875,7 @@ useEffect(() => {
     };
   }, []);
 
-  const [batches, setBatches] = useState<ProductionBatchRecord[]>(() => [...INITIAL_BATCHES]);
+  const [batches, setBatches] = useState<ProductionBatchRecord[]>([]);
   const [batchesUsingFallback, setBatchesUsingFallback] = useState(true);
   useEffect(() => {
     let cancelled = false;
@@ -625,7 +917,6 @@ const mappedBatches = result.data
       batch !== null,
   );
 
-console.log("Hasil mapping Batch Produksi:", mappedBatches);
 
         if (!cancelled) {
           setBatches(mappedBatches);
@@ -688,7 +979,29 @@ console.log("Hasil mapping Batch Produksi:", mappedBatches);
     details: [{ bahan_id: "", jumlah: "", satuan: "kg" }],
   });
   const canCreateOrderBahan = can(user, "ppic:manage");
-  const selectableMrpItems = mrpItems.filter((material) => material.materialId.trim().length > 0);
+  const { bahan: bahanMaster } = useBahanMaster();
+  // Rincian bahan FPBB memakai seluruh master bahan (kode MRP = kode bahan);
+  // bila master belum termuat, cadangan ke bahan dari MRP.
+  const selectableMrpItems = useMemo(
+    () =>
+      bahanMaster.length > 0
+        ? bahanMaster.map((item) => ({
+            materialId: String(item.bahan_id),
+            code: item.kode_bahan,
+            name: item.nama_bahan,
+            unit: item.satuan,
+          }))
+        : mrpItems
+            .filter((material) => material.materialId.trim().length > 0)
+            .map((material) => ({
+              materialId: material.materialId,
+              code: material.code,
+              name: material.name,
+              unit: material.unit,
+            })),
+    [bahanMaster, mrpItems],
+  );
+  const fpbbMaterialsUnavailable = bahanMaster.length === 0 && (mrpUsingFallback || selectableMrpItems.length === 0);
 
   const fetchOrderBahan = useCallback(async (cursor?: string, append = false) => {
     setOrderBahanLoading(true);
@@ -717,6 +1030,7 @@ console.log("Hasil mapping Batch Produksi:", mappedBatches);
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch updates view state
     void fetchOrderBahan();
   }, [fetchOrderBahan]);
 
@@ -733,9 +1047,9 @@ async function submitOrderBahan(event: FormEvent<HTMLFormElement>) {
 
   if (!canCreateOrderBahan) return;
 
-  if (mrpUsingFallback || selectableMrpItems.length === 0) {
+  if (fpbbMaterialsUnavailable) {
     setOrderBahanSubmitError(
-      "Data bahan MRP dari backend belum tersedia. Permintaan belum dapat dikirim."
+      "Data bahan dari backend belum tersedia. Permintaan belum dapat dikirim."
     );
     return;
   }
@@ -753,7 +1067,8 @@ async function submitOrderBahan(event: FormEvent<HTMLFormElement>) {
     return {
       bahan_id: bahanId,
       jumlah,
-      satuan: material?.unit ?? detail.satuan,
+      // Satuan dapat diganti PPIC; default dari master bahan.
+      satuan: detail.satuan || material?.unit || "kg",
     };
   });
 
@@ -773,6 +1088,26 @@ async function submitOrderBahan(event: FormEvent<HTMLFormElement>) {
     return;
   }
 
+  if (!orderBahanForm.no_perintah_produksi.trim()) {
+    setOrderBahanSubmitError("Pilih order produksi yang membutuhkan bahan ini.");
+    return;
+  }
+
+  if (orderBahanForm.tanggal_dibutuhkan < localDateValue()) {
+    setOrderBahanSubmitError("Tanggal dibutuhkan tidak boleh sebelum hari ini.");
+    return;
+  }
+
+  if (new Set(details.map((detail) => detail.bahan_id)).size !== details.length) {
+    setOrderBahanSubmitError("Bahan yang sama tidak boleh diisi di dua baris.");
+    return;
+  }
+
+  if (details.some((detail) => detail.jumlah > 1_000_000)) {
+    setOrderBahanSubmitError("Jumlah bahan per baris maksimal 1.000.000.");
+    return;
+  }
+
   setOrderBahanSubmitting(true);
 
   try {
@@ -785,8 +1120,6 @@ async function submitOrderBahan(event: FormEvent<HTMLFormElement>) {
       prioritas: orderBahanForm.prioritas,
       details,
     };
-
-    console.log("CREATE FPBB PAYLOAD:", payload);
 
     const response = await fetch(
       "/api/backend/produksi/order-bahan",
@@ -802,7 +1135,13 @@ async function submitOrderBahan(event: FormEvent<HTMLFormElement>) {
 
     const responseText = await response.text();
 
-    let result: any = {};
+    let result: {
+      message?: string;
+      data?: {
+        no_permintaan?: string;
+        nomor_fpbb?: string;
+      };
+    } & Record<string, unknown> = {};
 
     try {
       result = responseText ? JSON.parse(responseText) : {};
@@ -869,10 +1208,20 @@ async function submitRencanaProduksi(
   if (
     !rencanaForm.id_bom ||
     !rencanaForm.periode.trim() ||
+    !rencanaForm.satuan ||
     !Number.isFinite(target) ||
     target <= 0
   ) {
     setRencanaError("Lengkapi semua data dengan benar.");
+    return;
+  }
+
+  if (stockCheckState !== "available") {
+    if (stockCheckState !== "shortage") {
+      setRencanaError(
+        "Tunggu sampai pemeriksaan ketersediaan bahan baku selesai.",
+      );
+    }
     return;
   }
 
@@ -892,15 +1241,29 @@ async function submitRencanaProduksi(
           id_bom: rencanaForm.id_bom,
           periode: rencanaForm.periode.trim(),
           target_produksi: target,
+          satuan: rencanaForm.satuan,
         }),
       },
     );
 
-    const result = await response.json();
+    const result = toRecord(await response.json());
 
     if (!response.ok) {
+      if (result?.code === "INSUFFICIENT_STOCK") {
+        const data = toRecord(result.data);
+        const shortages = parseStockShortages(data?.shortages);
+        if (shortages.length > 0) {
+          setStockShortages(shortages);
+          setStockCheckState("shortage");
+          setStockWarningOpen(true);
+          return;
+        }
+      }
+
       throw new Error(
-        result.message || "Gagal membuat rencana produksi.",
+        typeof result?.message === "string"
+          ? result.message
+          : "Gagal membuat rencana produksi.",
       );
     }
 
@@ -908,7 +1271,11 @@ async function submitRencanaProduksi(
       id_bom: "",
       periode: "",
       target_produksi: "",
+      satuan: "",
     });
+    setStockCheckState("idle");
+    setStockShortages([]);
+    setStockCheckError("");
 
     setRencanaFormOpen(false);
     await fetchRencanaProduksi();
@@ -2229,6 +2596,12 @@ if (!releasedOrder?.linked_batch_number) {
             </div>
             
             
+<BomManager
+  canManage={canManageRencana}
+  bahan={bahanMaster}
+  onCreated={() => void fetchRencanaProduksi()}
+/>
+
 <section className={styles.card}>
   <div className={styles.cardHeader}>
     <h2 className={styles.cardTitle}>Rencana Produksi</h2>
@@ -2239,6 +2612,8 @@ if (!releasedOrder?.linked_batch_number) {
         className={styles.primaryButton}
         onClick={() => {
           setRencanaError("");
+          setStockCheckState("idle");
+          setStockWarningOpen(false);
           setRencanaFormOpen((open) => !open);
         }}
       >
@@ -2260,10 +2635,7 @@ if (!releasedOrder?.linked_batch_number) {
               required
               value={rencanaForm.id_bom}
               onChange={(event) =>
-                setRencanaForm((current) => ({
-                  ...current,
-                  id_bom: event.target.value,
-                }))
+                updateRencanaStockField("id_bom", event.target.value)
               }
             >
               <option value="">Pilih BOM</option>
@@ -2277,7 +2649,7 @@ if (!releasedOrder?.linked_batch_number) {
 
           <label className={styles.orderBahanField}>
             Periode
-            <input
+            <select
               required
               value={rencanaForm.periode}
               onChange={(event) =>
@@ -2286,8 +2658,14 @@ if (!releasedOrder?.linked_batch_number) {
                   periode: event.target.value,
                 }))
               }
-              placeholder="Contoh: Nov 2026 W4"
-            />
+            >
+              <option value="">Pilih periode</option>
+              {planningPeriods.map((periode) => (
+                <option key={periode} value={periode}>
+                  {periode}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className={styles.orderBahanField}>
@@ -2299,15 +2677,55 @@ if (!releasedOrder?.linked_batch_number) {
               required
               value={rencanaForm.target_produksi}
               onChange={(event) =>
-                setRencanaForm((current) => ({
-                  ...current,
-                  target_produksi: event.target.value,
-                }))
+                updateRencanaStockField(
+                  "target_produksi",
+                  event.target.value,
+                )
               }
               placeholder="Contoh: 9000"
             />
           </label>
+
+          <label className={styles.orderBahanField}>
+            Satuan
+            <select
+              required
+              value={rencanaForm.satuan}
+              onChange={(event) =>
+                updateRencanaStockField("satuan", event.target.value)
+              }
+            >
+              <option value="">Pilih satuan</option>
+              {PRODUCTION_UNITS.map((satuan) => (
+                <option key={satuan} value={satuan}>
+                  {satuan}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
+
+        {stockCheckState === "checking" && (
+          <p className={styles.stockCheckMessage} role="status">
+            Memeriksa kebutuhan bahan baku dan stok tersedia...
+          </p>
+        )}
+        {stockCheckState === "available" && (
+          <p className={styles.stockCheckMessage} role="status">
+            Stok bahan baku mencukupi untuk target ini.
+          </p>
+        )}
+        {stockCheckState === "shortage" && (
+          <p className={styles.orderBahanError} role="alert">
+            Stok bahan baku tidak mencukupi. Lihat rincian peringatan untuk
+            menyesuaikan target.
+          </p>
+        )}
+        {stockCheckState === "error" && (
+          <p className={styles.orderBahanError} role="alert">
+            {stockCheckError}
+          </p>
+        )}
 
         {rencanaError && (
           <p className={styles.orderBahanError} role="alert">
@@ -2319,7 +2737,11 @@ if (!releasedOrder?.linked_batch_number) {
           <button
             type="button"
             className={styles.secondaryButton}
-            onClick={() => setRencanaFormOpen(false)}
+            onClick={() => {
+              setRencanaFormOpen(false);
+              setStockCheckState("idle");
+              setStockWarningOpen(false);
+            }}
           >
             Batal
           </button>
@@ -2327,7 +2749,11 @@ if (!releasedOrder?.linked_batch_number) {
           <button
             type="submit"
             className={styles.primaryButton}
-            disabled={rencanaSubmitting || bomOptions.length === 0}
+            disabled={
+              rencanaSubmitting ||
+              bomOptions.length === 0 ||
+              stockCheckState !== "available"
+            }
           >
             {rencanaSubmitting ? "Menyimpan..." : "Simpan Rencana"}
           </button>
@@ -2375,6 +2801,7 @@ if (!releasedOrder?.linked_batch_number) {
     <td>{item.periode}</td>
     <td className={styles.tabular}>
       {formatNumberId(item.target_produksi)}
+      {item.satuan ? ` ${item.satuan}` : ""}
     </td>
     <td>{item.status_rencana}</td>
 
@@ -2401,6 +2828,71 @@ if (!releasedOrder?.linked_batch_number) {
   </div>
 </section>
 
+<Dialog.Root open={stockWarningOpen} onOpenChange={setStockWarningOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay className="dialog-overlay" />
+    <Dialog.Content className={styles.stockWarningDialog}>
+      <Dialog.Close
+        className="icon-button drawer-close"
+        aria-label="Tutup peringatan stok"
+      >
+        <X size={20} />
+      </Dialog.Close>
+      <Dialog.Title className={styles.stockWarningTitle}>
+        <AlertTriangle size={20} aria-hidden />
+        Stok bahan baku tidak mencukupi
+      </Dialog.Title>
+      <Dialog.Description className={styles.stockWarningDescription}>
+        Rencana belum disimpan. Kurangi target atau pastikan stok bahan baku
+        tersedia sebelum mencoba lagi.
+      </Dialog.Description>
+      <div className={styles.stockWarningTableWrap}>
+        <table className={styles.stockWarningTable}>
+          <thead>
+            <tr>
+              <th>Bahan baku</th>
+              <th>Dibutuhkan</th>
+              <th>Stok tersedia</th>
+              <th>Kekurangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stockShortages.map((material) => (
+              <tr key={material.bahan_id}>
+                <td>{material.nama_bahan}</td>
+                <td className={styles.tabular}>
+                  {formatQuantityWithUnit(
+                    material.jumlah_dibutuhkan,
+                    material.satuan,
+                  )}
+                </td>
+                <td className={styles.tabular}>
+                  {formatQuantityWithUnit(
+                    material.stok_tersedia,
+                    material.satuan,
+                  )}
+                </td>
+                <td className={styles.tabular}>
+                  {formatQuantityWithUnit(
+                    material.kekurangan,
+                    material.satuan,
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className={styles.drawerActions}>
+        <Dialog.Close asChild>
+          <button type="button" className={styles.primaryButton}>
+            Mengerti
+          </button>
+        </Dialog.Close>
+      </div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
 
             <section className={styles.card}>
               <div className={styles.cardHeader}>
@@ -2645,6 +3137,15 @@ if (!releasedOrder?.linked_batch_number) {
                               >
                                 {actionLabelForOrder(ord.status)}
                               </button>
+                              {canManageRencana && !ordersUsingFallback && (
+                                <button
+                                  type="button"
+                                  className={styles.textLink}
+                                  onClick={() => void editMpsDetails(ord)}
+                                >
+                                  Ubah Kode MPS / Lini
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -2778,7 +3279,7 @@ if (!releasedOrder?.linked_batch_number) {
                   <span className={styles.unitBadge}>{orderBahanTotal} permintaan</span>
                 </div>
                 {canCreateOrderBahan && (
-                  <button type="button" className={styles.primaryButton} disabled={mrpUsingFallback || selectableMrpItems.length === 0} title={mrpUsingFallback ? "Menunggu data bahan dari backend MRP" : undefined} onClick={() => { setOrderBahanSubmitError(""); setOrderBahanFormOpen((open) => !open); }}>
+                  <button type="button" className={styles.primaryButton} disabled={fpbbMaterialsUnavailable} title={fpbbMaterialsUnavailable ? "Menunggu data bahan dari backend" : undefined} onClick={() => { setOrderBahanSubmitError(""); setOrderBahanFormOpen((open) => !open); }}>
                     {orderBahanFormOpen ? "Tutup Form" : "Buat Order Bahan"}
                   </button>
                 )}
@@ -2789,16 +3290,23 @@ if (!releasedOrder?.linked_batch_number) {
                   <div className={styles.orderBahanFormCard}>
                     <div className={styles.orderBahanFormGrid}>
                       <label className={styles.orderBahanField}>Tanggal Dibutuhkan
-                        <input type="date" required value={orderBahanForm.tanggal_dibutuhkan} onChange={(event) => setOrderBahanForm((current) => ({ ...current, tanggal_dibutuhkan: event.target.value }))} />
+                        <input type="date" required min={localDateValue()} value={orderBahanForm.tanggal_dibutuhkan} onChange={(event) => setOrderBahanForm((current) => ({ ...current, tanggal_dibutuhkan: event.target.value }))} />
                       </label>
                       <label className={styles.orderBahanField}>No. Perintah Produksi
-                        <input required value={orderBahanForm.no_perintah_produksi} onChange={(event) => setOrderBahanForm((current) => ({ ...current, no_perintah_produksi: event.target.value }))} placeholder="Contoh: PRD-2612-001" />
+                        <select required value={orderBahanForm.no_perintah_produksi} onChange={(event) => setOrderBahanForm((current) => ({ ...current, no_perintah_produksi: event.target.value }))}>
+                          <option value="">Pilih order produksi</option>
+                          {orders
+                            .filter((order) => order.status === "Kekurangan bahan" || order.status === "Menunggu bahan (FPBB)")
+                            .map((order) => <option key={order.id} value={order.id}>{order.number} · {order.productName} ({order.status})</option>)}
+                        </select>
                       </label>
                       <label className={styles.orderBahanField}>Departemen
                         <input required value={orderBahanForm.departemen} onChange={(event) => setOrderBahanForm((current) => ({ ...current, departemen: event.target.value }))} />
                       </label>
                       <label className={styles.orderBahanField}>Prioritas
-                        <input required value={orderBahanForm.prioritas} onChange={(event) => setOrderBahanForm((current) => ({ ...current, prioritas: event.target.value }))} placeholder="Contoh: Normal" />
+                        <select required value={orderBahanForm.prioritas} onChange={(event) => setOrderBahanForm((current) => ({ ...current, prioritas: event.target.value }))}>
+                          {FPBB_PRIORITIES.map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+                        </select>
                       </label>
                       <label className={`${styles.orderBahanField} ${styles.orderBahanWide}`}>Alasan Permintaan
                         <textarea required rows={2} value={orderBahanForm.alasan} onChange={(event) => setOrderBahanForm((current) => ({ ...current, alasan: event.target.value }))} placeholder="Jelaskan kebutuhan bahan untuk produksi" />
@@ -2808,25 +3316,28 @@ if (!releasedOrder?.linked_batch_number) {
                       <strong>Rincian Bahan</strong>
                       <button type="button" className={styles.secondaryButton} onClick={() => setOrderBahanForm((current) => ({ ...current, details: [...current.details, { bahan_id: "", jumlah: "", satuan: "kg" }] }))}>Tambah Bahan</button>
                     </div>
-                    {(mrpUsingFallback || selectableMrpItems.length === 0) && <p className={styles.orderBahanError}>Data bahan MRP dari backend belum tersedia. Pembuatan dinonaktifkan agar ID bahan contoh tidak terkirim.</p>}
+                    {fpbbMaterialsUnavailable && <p className={styles.orderBahanError}>Data bahan dari backend belum tersedia. Pembuatan dinonaktifkan agar ID bahan contoh tidak terkirim.</p>}
                     <div className={styles.orderBahanDetailList}>
                       {orderBahanForm.details.map((detail, index) => {
-                        const selectedMaterial = mrpItems.find((material) => material.materialId === detail.bahan_id);
                         return (
                           <div className={styles.orderBahanDetailRow} key={`order-bahan-detail-${index}`}>
                             <label className={styles.orderBahanField}>Bahan
                               <select required value={detail.bahan_id} onChange={(event) => {
-                                const material = mrpItems.find((entry) => entry.materialId === event.target.value);
+                                const material = selectableMrpItems.find((entry) => entry.materialId === event.target.value);
                                 updateOrderBahanDetail(index, { bahan_id: event.target.value, satuan: material?.unit ?? "kg" });
                               }}>
-                                <option value="">Pilih bahan dari MRP</option>
+                                <option value="">Pilih bahan (kode MRP)</option>
                                 {selectableMrpItems.map((material) => <option key={material.materialId} value={material.materialId}>{material.code} · {material.name}</option>)}
                               </select>
                             </label>
                             <label className={styles.orderBahanField}>Jumlah
-                              <input type="number" min="0.01" step="any" required value={detail.jumlah} onChange={(event) => updateOrderBahanDetail(index, { jumlah: event.target.value })} placeholder="0" />
+                              <input type="number" min="0.01" max="1000000" step="any" required value={detail.jumlah} onChange={(event) => updateOrderBahanDetail(index, { jumlah: event.target.value })} placeholder="0" />
                             </label>
-                            <div className={styles.orderBahanUnit}>Satuan<strong>{selectedMaterial?.unit ?? detail.satuan}</strong></div>
+                            <label className={styles.orderBahanField}>Satuan
+                              <select value={detail.satuan} onChange={(event) => updateOrderBahanDetail(index, { satuan: event.target.value })}>
+                                {[...new Set([detail.satuan, ...MATERIAL_UNITS])].filter(Boolean).map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                              </select>
+                            </label>
                             <button type="button" className={styles.dangerButton} disabled={orderBahanForm.details.length === 1} onClick={() => setOrderBahanForm((current) => ({ ...current, details: current.details.filter((_, detailIndex) => detailIndex !== index) }))}>Hapus</button>
                           </div>
                         );
@@ -2835,7 +3346,7 @@ if (!releasedOrder?.linked_batch_number) {
                     {orderBahanSubmitError && <p className={styles.orderBahanError} role="alert">{orderBahanSubmitError}</p>}
                     <div className={styles.drawerActions}>
                       <button type="button" className={styles.secondaryButton} onClick={() => setOrderBahanFormOpen(false)}>Batal</button>
-                      <button type="submit" className={styles.primaryButton} disabled={orderBahanSubmitting || mrpUsingFallback || selectableMrpItems.length === 0}>{orderBahanSubmitting ? "Menyimpan..." : "Kirim Permintaan"}</button>
+                      <button type="submit" className={styles.primaryButton} disabled={orderBahanSubmitting || fpbbMaterialsUnavailable}>{orderBahanSubmitting ? "Menyimpan..." : "Kirim Permintaan"}</button>
                     </div>
                   </div>
                 </form>
@@ -3511,7 +4022,7 @@ if (!releasedOrder?.linked_batch_number) {
                               <span className={styles.followUpMeta}>
                                 Total {formatRupiahCompact(computeBatchTotalCost(b))}{" "}
                                 · HPP {formatRupiahFull(computeBatchUnitHpp(b))}
-                                /karton
+                                /{b.unit}
                               </span>
                             </div>
                             <div className={styles.followUpRight}>
@@ -3645,9 +4156,9 @@ if (!releasedOrder?.linked_batch_number) {
                                 <td className={styles.tabular}>
                                   <strong>{formatRupiahFull(unitHpp)}</strong>
                                   <span className={styles.cellSub}>
-                                    Std:{" "}
-                                    {formatRupiahFull(batch.standardHppPerUnit)}
-                                    /karton
+                                    {batch.unit === "karton"
+                                      ? `Std: ${formatRupiahFull(batch.standardHppPerUnit)}/karton`
+                                      : `Std: belum tersedia untuk ${batch.unit}`}
                                   </span>
                                 </td>
                                 <td>

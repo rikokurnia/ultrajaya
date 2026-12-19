@@ -1193,9 +1193,102 @@
   margin: 0;
 }
 
+.stockCheckMessage {
+  color: #52627e;
+  font-size: 13px;
+  margin: 0;
+}
+
+.stockWarningDialog {
+  position: fixed;
+  z-index: 51;
+  top: 50%;
+  left: 50%;
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  border: 1px solid #d6e7fa;
+  border-radius: 14px;
+  padding: 26px;
+  background: #fff;
+  color: #081e50;
+  box-shadow: 0 16px 48px #102b5526;
+}
+
+.stockWarningTitle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-right: 36px;
+  color: #9e1c2e;
+  font-size: 20px;
+}
+
+.stockWarningTitle svg {
+  flex: 0 0 auto;
+}
+
+.stockWarningDescription {
+  display: block;
+  margin: 10px 0 18px;
+  color: #52627e;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.stockWarningTableWrap {
+  overflow-x: auto;
+  border: 1px solid #dce6f7;
+  border-radius: 8px;
+}
+
+.stockWarningTable {
+  width: 100%;
+  min-width: 580px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.stockWarningTable th,
+.stockWarningTable td {
+  padding: 11px 12px;
+  border-bottom: 1px solid #dce6f7;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.stockWarningTable th {
+  background: #f5f9ff;
+  color: #52627e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stockWarningTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.stockWarningTable td:last-child {
+  color: #9e1c2e;
+  font-weight: 600;
+}
+
+.stockWarningDialog .drawerActions {
+  margin-top: 18px;
+}
+
 @media (max-width: 700px) {
   .orderBahanFormGrid {
     grid-template-columns: 1fr;
+  }
+
+  .stockWarningDialog {
+    padding: 22px 16px;
+  }
+
+  .stockWarningTitle {
+    font-size: 18px;
   }
 
   .orderBahanWide {

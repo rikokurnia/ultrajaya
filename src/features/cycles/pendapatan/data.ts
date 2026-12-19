@@ -1,7 +1,8 @@
 export type PendapatanTab = "ringkasan" | "pesanan" | "piutang";
 
 export type PeriodOption = "30d" | "7d" | "90d";
-export type ReceivablesDateOption = "2026-11-16" | "2026-11-30" | "2026-10-31";
+/** Tanggal posisi piutang (YYYY-MM-DD), dipilih lewat kalender. */
+export type ReceivablesDateOption = string;
 
 export type TaskStatus = "Sedang berjalan" | "Perlu ditinjau" | "Belum dimulai";
 export type OrderStatus =
@@ -70,6 +71,13 @@ export interface SalesOrderItem {
   itemsSummary: string;
   creditNote: string;
   stockNote: string;
+  /**
+   * Langkah lanjutan SO yang tidak punya status tampilan sendiri:
+   * CONFIRM = persetujuan sudah lengkap, SO perlu dikonfirmasi gudang;
+   * SIGN_DO = DO sudah dikirim, tunggu konfirmasi barang diterima;
+   * ISSUE_INVOICE = barang diterima, faktur penjualan kredit belum terbit.
+   */
+  followUp?: "CONFIRM" | "SIGN_DO" | "ISSUE_INVOICE" | null;
 }
 
 export interface AgingBucketRow {

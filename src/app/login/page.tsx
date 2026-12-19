@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { CalendarDays } from "lucide-react";
 import { formatDate } from "@/shared/format";
 export const metadata = { title: "Sign in" };
+export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {

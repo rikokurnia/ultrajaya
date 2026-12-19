@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { User } from "@/shared/contracts/auth";
@@ -242,18 +242,12 @@ export function CreateRequestDrawer({
   const [materialId, setMaterialId] = useState(materials[0]?.id ?? "");
   const [quantityInput, setQuantityInput] = useState("25000");
   const [productionRef, setProductionRef] = useState("WO-261116-0192");
-  const [requiredDateLabel, setRequiredDateLabel] = useState("2026-12-17");
+  const [requiredDateLabel, setRequiredDateLabel] = useState(() => new Date().toISOString().slice(0, 10));
   const [priority, setPriority] = useState<RequestPriority>("Tinggi");
   const [purpose, setPurpose] = useState(
     "Kebutuhan bahan baku tambahan untuk jadwal produksi UHT pekan keempat November.",
   );
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (materials.length > 0 && !materials.some((item) => item.id === materialId)) {
-      setMaterialId(materials[0].id);
-    }
-  }, [materials, materialId]);
 
   const selectedMat = materials.find((m) => m.id === materialId) ?? materials[0] ?? {
     id: "", name: "Belum ada master bahan", unit: "pcs" as const,
@@ -351,7 +345,7 @@ export function CreateRequestDrawer({
           <label>
             Tanggal Dibutuhkan
             <input
-              type="text"
+              type="date"
               value={requiredDateLabel}
               onChange={(e) => setRequiredDateLabel(e.target.value)}
               disabled={!canCreate || materials.length === 0}
@@ -774,10 +768,6 @@ export function RfqDetailDrawer({
     "Dipilih berdasarkan skor kualitas dan ketepatan pengiriman pemasok serta nilai penawaran yang tercatat.",
   );
 
-  useEffect(() => {
-    if (rfq?.supplierId) setQuoteSupplierId(rfq.supplierId);
-  }, [rfq?.id, rfq?.supplierId]);
-
   if (!rfq) return null;
 
   const canWriteRfq = can(user, "rfqs:write");
@@ -1154,20 +1144,6 @@ export function CreatePoDrawer({
   const [deliveryTerms, setDeliveryTerms] = useState(
     "Franco Gudang Bandung RM",
   );
-
-  useEffect(() => {
-    if (!defaultRfq) return;
-    const selectedOffer = defaultRfq.offers.find((offer) => offer.isSelected) ?? defaultRfq.offers[0];
-    setRfqId(defaultRfq.id);
-    setMaterialName(defaultRfq.materialName);
-    setQuantityInput(String(defaultRfq.quantity));
-    setUnit(defaultRfq.unit);
-    if (selectedOffer) {
-      setSupplierId(selectedOffer.supplierId);
-      setUnitPriceInput(String(selectedOffer.unitPrice));
-      setPaymentTerms(selectedOffer.paymentTerms);
-    }
-  }, [defaultRfq?.id, winningOffer?.id]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

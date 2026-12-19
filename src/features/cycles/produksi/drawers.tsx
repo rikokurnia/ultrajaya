@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Check, Clock3, X } from "lucide-react";
 import type { User } from "@/shared/contracts/auth";
@@ -380,7 +380,7 @@ const canReleaseOrder = can(user, "production_orders:write");
     <button
       type="button"
       className={styles.primaryButton}
-      disabled={!can(user, "ppic:manage")}
+      disabled={!can(user, "ppic:manage") && !can(user, "requests:verify")}
       onClick={() => {
         onConfirmMaterials(order.id);
         onOpenChange(false);
@@ -1009,18 +1009,45 @@ export function HppBatchDrawer({
   const [noteInput, setNoteInput] = useState(
     "Komponen biaya bahan baku, tenaga kerja langsung, dan overhead pabrik telah diperiksa dan dinyatakan wajar sesuai standar akuntansi biaya.",
   );
-  const [materialCostInput, setMaterialCostInput] = useState("0");
-  const [laborCostInput, setLaborCostInput] = useState("0");
-  const [overheadCostInput, setOverheadCostInput] = useState("0");
-
-  useEffect(() => {
-    if (!batch) return;
-    setMaterialCostInput(String(batch.materialCost));
-    setLaborCostInput(String(batch.laborCost));
-    setOverheadCostInput(String(batch.overheadCost));
-  }, [batch?.id, batch?.materialCost, batch?.laborCost, batch?.overheadCost]);
+  const [materialCostInput, setMaterialCostInput] = useState(
+    batch ? String(batch.materialCost) : "0",
+  );
+  const [laborCostInput, setLaborCostInput] = useState(
+    batch ? String(batch.laborCost) : "0",
+  );
+  const [overheadCostInput, setOverheadCostInput] = useState(
+    batch ? String(batch.overheadCost) : "0",
+  );
+  const [autoHppLoading, setAutoHppLoading] = useState(false);
+  const [autoHppInfo, setAutoHppInfo] = useState("");
 
   if (!batch) return null;
+
+  // HPP otomatis: biaya bahan dari BOM × hasil produksi × harga standar bahan,
+  // TKL & BOP dari tarif standar. Finance cukup meninjau lalu menyimpan.
+  async function fillHppAutomatically(batchId: string) {
+    setAutoHppLoading(true);
+    setAutoHppInfo("");
+    try {
+      const response = await fetch(
+        `/api/backend/produksi/batches/${encodeURIComponent(batchId)}/hpp/biaya`,
+        { credentials: "same-origin", cache: "no-store" },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Gagal menghitung HPP otomatis.");
+      const data = result.data ?? {};
+      setMaterialCostInput(String(data.material_cost ?? 0));
+      setLaborCostInput(String(data.labor_cost ?? 0));
+      setOverheadCostInput(String(data.overhead_cost ?? 0));
+      setAutoHppInfo(
+        `HPP otomatis: Rp${Number(data.hpp_per_unit ?? 0).toLocaleString("id-ID")} per unit dari total Rp${Number(data.total_biaya_produksi ?? 0).toLocaleString("id-ID")}. Periksa lalu simpan.`,
+      );
+    } catch (error) {
+      setAutoHppInfo(error instanceof Error ? error.message : "Gagal menghitung HPP otomatis.");
+    } finally {
+      setAutoHppLoading(false);
+    }
+  }
 
   const canReviewHpp = can(user, "production_costs:review");
   const isReviewable =
@@ -1065,20 +1092,23 @@ export function HppBatchDrawer({
               <strong>{formatRupiahFull(totalCost)}</strong>
             </div>
             <div className={styles.metaItem}>
-              <span>HPP Aktual per Karton</span>
-              <strong>{formatRupiahFull(unitHpp)} / karton</strong>
+              <span>HPP Aktual per {batch.unit}</span>
+              <strong>{formatRupiahFull(unitHpp)} / {batch.unit}</strong>
             </div>
             <div className={styles.metaItem}>
               <span>HPP Anggaran Standar</span>
               <strong>
-                {formatRupiahFull(batch.standardHppPerUnit)} / karton
+                {batch.unit === "karton"
+                  ? `${formatRupiahFull(batch.standardHppPerUnit)} / karton`
+                  : `Belum tersedia untuk satuan ${batch.unit}`}
               </strong>
             </div>
             <div className={styles.metaItem}>
               <span>Varians terhadap Standar</span>
               <strong>
-                {diffPerUnit >= 0 ? "+" : ""}
-                {formatRupiahFull(diffPerUnit)} ({diffPct}%)
+                {batch.unit === "karton"
+                  ? `${diffPerUnit >= 0 ? "+" : ""}${formatRupiahFull(diffPerUnit)} (${diffPct}%)`
+                  : "Tidak dapat dibandingkan tanpa standar satuan yang sama"}
               </strong>
             </div>
           </div>
@@ -1132,8 +1162,9 @@ export function HppBatchDrawer({
           <div className={styles.drawerSection}>
             <h3>Input Komponen Biaya oleh Finance</h3>
             <p className={styles.drawerNotice}>
-              Masukkan biaya aktual untuk batch ini. HPP per karton dihitung otomatis
-              dari total biaya dibagi kuantitas hasil produksi.
+              Tekan <strong>Hitung Otomatis dari BOM</strong> untuk mengisi biaya bahan
+              (BOM × hasil produksi × harga standar), tenaga kerja, dan overhead. HPP per{" "}
+              {batch.unit} dihitung otomatis dari total biaya dibagi kuantitas hasil produksi.
             </p>
             <div className={styles.drawerForm}>
               <label>
@@ -1169,7 +1200,20 @@ export function HppBatchDrawer({
                   disabled={!canReviewHpp}
                 />
               </label>
+              {autoHppInfo && (
+                <p className={styles.drawerNotice} role="status">
+                  {autoHppInfo}
+                </p>
+              )}
               <div className={styles.drawerActions}>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={!canReviewHpp || autoHppLoading}
+                  onClick={() => void fillHppAutomatically(batch.id)}
+                >
+                  {autoHppLoading ? "Menghitung..." : "Hitung Otomatis dari BOM"}
+                </button>
                 <button
                   type="button"
                   className={styles.primaryButton}

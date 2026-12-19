@@ -31,8 +31,14 @@ export function NetPayTrendChart({
   const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
-  const maxY = 2000;
-  const yTicks = [0, 500, 1000, 1500, 2000];
+  // Skala sumbu Y mengikuti data (jutaan rupiah), dibulatkan ke langkah yang rapi.
+  const peak = Math.max(0, ...series.map((p) => Math.max(p.grossMillions, p.netMillions)));
+  const rawStep = peak > 0 ? peak / 4 : 0.25;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step =
+    [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((v) => v >= rawStep) ?? rawStep;
+  const maxY = step * 4;
+  const yTicks = [0, step, step * 2, step * 3, maxY];
 
   if (!canViewAmounts) {
     return (

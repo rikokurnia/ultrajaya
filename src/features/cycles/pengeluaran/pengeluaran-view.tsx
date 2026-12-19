@@ -42,7 +42,6 @@ import {
 } from "./charts";
 import {
   CreatePoDrawer,
-  CreateRequestDrawer,
   CreateRfqDrawer,
   InvoiceDetailDrawer,
   PoDetailDrawer,
@@ -108,7 +107,9 @@ export function PengeluaranView({
     normalizeTab(initialTab),
   );
   const [payablesDate, setPayablesDate] =
-    useState<PayablesDateOption>("2026-11-16");
+    useState<PayablesDateOption>(() =>
+      new Date().toISOString().slice(0, 10),
+    );
 
   // Pembelian document selector & filters
   const [docType, setDocType] = useState<PurchasingDocType>(() =>
@@ -147,7 +148,6 @@ export function PengeluaranView({
 
   // Drawer open states
   const [suppliersOpen, setSuppliersOpen] = useState(false);
-  const [createRequestOpen, setCreateRequestOpen] = useState(false);
   const [createRfqOpen, setCreateRfqOpen] = useState(false);
   const [createRfqInitialReqId, setCreateRfqInitialReqId] = useState<
     string | undefined
@@ -179,11 +179,39 @@ export function PengeluaranView({
           pengeluaranApi.pemasok(), pengeluaranApi.payables(), pengeluaranApi.bahan(), pengeluaranApi.payments(),
         ]);
         const [fpbbDetails, rfqDetails, poDetails, receiptDetails, invoiceDetails] = await Promise.all([
-          Promise.all(apiRows(fpbbResult).map((r) => pengeluaranApi.fpbbById(recordNumber(r, "permintaan_id")))),
-          Promise.all(apiRows(rfqResult).map((r) => pengeluaranApi.rfqById(recordNumber(r, "rfq_id")))),
-          Promise.all(apiRows(poResult).map((r) => pengeluaranApi.poById(recordNumber(r, "po_id")))),
-          Promise.all(apiRows(receiptResult).map((r) => pengeluaranApi.receiptById(recordNumber(r, "penerimaan_id")))),
-          Promise.all(apiRows(invoiceResult).map((r) => pengeluaranApi.invoiceById(recordNumber(r, "faktur_id")))),
+          Promise.all(
+            apiRows(fpbbResult)
+              .filter((r) => recordNumber(r, "permintaan_id") > 0)
+              .map((r) =>
+                Array.isArray(r.details)
+                  ? Promise.resolve(r)
+                  : pengeluaranApi.fpbbById(recordNumber(r, "permintaan_id")),
+              ),
+          ),
+          Promise.all(
+            apiRows(rfqResult)
+              .filter((r) => recordNumber(r, "rfq_id") > 0)
+              .map((r) => pengeluaranApi.rfqById(recordNumber(r, "rfq_id"))),
+          ),
+          Promise.all(
+            apiRows(poResult)
+              .filter((r) => recordNumber(r, "po_id") > 0)
+              .map((r) => pengeluaranApi.poById(recordNumber(r, "po_id"))),
+          ),
+          Promise.all(
+            apiRows(receiptResult)
+              .filter((r) => recordNumber(r, "penerimaan_id") > 0)
+              .map((r) =>
+                pengeluaranApi.receiptById(recordNumber(r, "penerimaan_id")),
+              ),
+          ),
+          Promise.all(
+            apiRows(invoiceResult)
+              .filter((r) => recordNumber(r, "faktur_id") > 0)
+              .map((r) =>
+                pengeluaranApi.invoiceById(recordNumber(r, "faktur_id")),
+              ),
+          ),
         ]);
         if (!active) return;
 
@@ -224,7 +252,9 @@ export function PengeluaranView({
             : /stok.*cukup|lengkap/i.test(statusRaw)
               ? "Stok mencukupi"
               : /rfq/i.test(statusRaw) ? "Sudah dibuat RFQ"
-              : /verifik|menunggu/i.test(statusRaw) ? "Menunggu verifikasi" : "Terverifikasi";
+              // "Terverifikasi" juga mengandung kata "verifik": cocokkan dulu yang sudah diverifikasi.
+              : /^terverifikasi$/i.test(statusRaw.trim()) ? "Terverifikasi"
+              : /verifik|menunggu|diajukan|draft/i.test(statusRaw) ? "Menunggu verifikasi" : "Terverifikasi";
           const qty = recordNumber(detail, "jumlah");
           return {
             id: String(recordNumber(raw, "permintaan_id")),
@@ -320,6 +350,7 @@ export function PengeluaranView({
             requestNumber: `FPBB-${recordNumber(raw, "permintaan_id")}`,
             rfqNumber: `RFQ-${recordNumber(raw, "rfq_id")}`,
             dateLabel: dateLabel(recordText(raw, "tanggal_po")),
+            dateIso: recordText(raw, "tanggal_po").slice(0, 10),
             warehouseName: recordText(raw, "alamat_pengiriman") || "Gudang",
             paymentTerms: recordText(raw, "termin_pembayaran") || "-",
             deliveryTerms: recordText(raw, "tanggal_pengiriman") || "-",
@@ -510,18 +541,61 @@ export function PengeluaranView({
 
   // Ringkasan dihitung dari seluruh transaksi yang berhasil dimuat dari BE.
   const livePoValue = orders.reduce((sum, po) => sum + po.totalAmount, 0);
-  const liveVendorPayment = invoices.reduce((sum, invoice) => sum + invoice.paidAmount, 0);
-  const maxMillions = Math.max(1, Math.ceil(Math.max(livePoValue, liveVendorPayment) / 1_000_000 / 100) * 100);
+  const liveVendorPayment = paymentRecords.reduce((sum, payment) => {
+    const amount = Number(payment.jumlah_pembayaran ?? 0);
+    return Number.isFinite(amount) ? sum + amount : sum;
+  }, 0);
+  // Tren 6 bulan terakhir (berakhir di bulan tanggal posisi utang).
+  const trendMonths = (() => {
+    const anchor = new Date(`${payablesDate}T00:00:00`);
+    const base = Number.isNaN(anchor.getTime()) ? new Date() : anchor;
+    const months: { key: string; label: string }[] = [];
+    for (let back = 5; back >= 0; back -= 1) {
+      const d = new Date(base.getFullYear(), base.getMonth() - back, 1);
+      months.push({
+        key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+        label: d.toLocaleDateString("id-ID", { month: "short", year: "2-digit" }),
+      });
+    }
+    return months;
+  })();
+  const trendSeries = trendMonths.map((month) => {
+    const po = orders
+      .filter((order) => (order.dateIso ?? "").slice(0, 7) === month.key)
+      .reduce((sum, order) => sum + order.totalAmount, 0);
+    const paid = paymentRecords.reduce((sum, payment) => {
+      const date = typeof payment.tanggal_pembayaran === "string" ? payment.tanggal_pembayaran : "";
+      const amount = Number(payment.jumlah_pembayaran ?? 0);
+      return date.slice(0, 7) === month.key && Number.isFinite(amount) ? sum + amount : sum;
+    }, 0);
+    return {
+      label: month.label,
+      poMillions: Math.round((po / 1_000_000) * 10) / 10,
+      paymentMillions: Math.round((paid / 1_000_000) * 10) / 10,
+    };
+  });
+  const trendPeak = Math.max(
+    1,
+    ...trendSeries.map((point) => Math.max(point.poMillions, point.paymentMillions)),
+  );
+  // Skala "bagus" (1, 2, 2.5, 5 × 10^n) supaya label sumbu tidak pecahan aneh.
+  const trendStep = (() => {
+    const raw = trendPeak / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(raw));
+    const nice = [1, 2, 2.5, 5, 10].find((factor) => factor * magnitude >= raw) ?? 10;
+    return nice * magnitude;
+  })();
+  const maxMillions = trendStep * 4;
   const livePeriodDataset: PengeluaranPeriodDataset = {
     key: "30d",
-    label: "Seluruh transaksi",
+    label: "6 bulan terakhir",
     periodEndLabel: "Akumulasi seluruh transaksi yang dimuat dari server",
     poValue: livePoValue,
     vendorPayment: liveVendorPayment,
     openPayables: payablesSnapshot.totalOpenPayables,
     yMaxMillions: maxMillions,
-    yTicksMillions: [0, maxMillions * 0.25, maxMillions * 0.5, maxMillions * 0.75, maxMillions],
-    series: [{ label: "Total tercatat", poMillions: livePoValue / 1_000_000, paymentMillions: liveVendorPayment / 1_000_000 }],
+    yTicksMillions: [0, 1, 2, 3, 4].map((i) => Number((trendStep * i).toFixed(2))),
+    series: trendSeries,
   };
 
   // Filtered lists for Pembelian
@@ -606,23 +680,6 @@ export function PengeluaranView({
     invoicesAtSelectedDate.find((i) => i.id === selectedInvoiceId) ?? null;
 
   // Mutation handlers
-  async function handleCreateRequest(input: {
-    materialId: string; materialName: string; quantity: number; unit: "L" | "kg" | "pcs";
-    availableStock: number; minimumStock: number; productionRef: string; requiredDateLabel: string;
-    priority: RequestPriority; purpose: string;
-  }) {
-    try {
-      await pengeluaranApi.createFpbb({
-        tanggal_dibutuhkan: apiDate(input.requiredDateLabel),
-        no_perintah_produksi: input.productionRef || null,
-        departemen: "Produksi", alasan: input.purpose,
-        prioritas: input.priority === "Mendesak" ? "Darurat" : input.priority,
-        details: [{ bahan_id: apiId(input.materialId, "Bahan"), jumlah: input.quantity, satuan: input.unit }],
-      });
-      reloadAuthoritativeData();
-    } catch (error) { reportMutationError(error); }
-  }
-
   async function handleVerifyRequest(requestId: string, outcome: "Terverifikasi" | "Stok mencukupi", note: string) {
     try {
       const id = apiId(requestId, "FPBB");
@@ -904,7 +961,6 @@ export function PengeluaranView({
       <header className={foundationStyles.banner}>
         <h1>{activeTabMeta.bannerTitle}</h1>
       </header>
-      {dataLoading ? <p role="status">Memuat data pengeluaran dari Supabase…</p> : null}
       {dataError ? <p role="alert">Data pengeluaran gagal dimuat: {dataError}</p> : null}
 
       <div
@@ -946,8 +1002,14 @@ export function PengeluaranView({
         aria-labelledby={`pengeluaran-tab-${activeTab}`}
         className={styles.page}
       >
+        {/* Selama data pertama dimuat, jangan tampilkan angka Rp0 yang menyesatkan. */}
+        {dataLoading && requests.length === 0 && invoices.length === 0 && (
+          <div className={styles.card} role="status" aria-busy="true">
+            <p>Memuat ringkasan, pembelian, penerimaan, dan utang dari server. Mohon tunggu…</p>
+          </div>
+        )}
         {/* ================= 1. RINGKASAN ================= */}
-        {activeTab === "ringkasan" && (
+        {!(dataLoading && requests.length === 0 && invoices.length === 0) && activeTab === "ringkasan" && (
           <>
 
             <div className={styles.kpiGrid}>
@@ -1101,7 +1163,7 @@ export function PengeluaranView({
         )}
 
         {/* ================= 2. PEMBELIAN ================= */}
-        {activeTab === "pembelian" && (
+        {!(dataLoading && requests.length === 0 && invoices.length === 0) && activeTab === "pembelian" && (
           <>
             <div className={styles.docSelectorBar}>
               <div
@@ -1245,13 +1307,10 @@ export function PengeluaranView({
               </div>
 
               {docType === "fpbb" && (
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  onClick={() => setCreateRequestOpen(true)}
-                >
-                  Buat Permintaan Pembelian
-                </button>
+                <span className={styles.cellSub}>
+                  FPBB dibuat oleh PPIC di Siklus Produksi. Pengeluaran
+                  memverifikasi (ACC) permintaan sebelum RFQ/PO.
+                </span>
               )}
 
               {docType === "rfq" && (
@@ -1611,7 +1670,7 @@ export function PengeluaranView({
         )}
 
         {/* ================= 3. PENERIMAAN ================= */}
-        {activeTab === "penerimaan" && (
+        {!(dataLoading && requests.length === 0 && invoices.length === 0) && activeTab === "penerimaan" && (
           <>
             <div className={styles.toolbar}>
               <label className={styles.searchBox}>
@@ -1792,25 +1851,21 @@ export function PengeluaranView({
         )}
 
         {/* ================= 4. UTANG & PEMBAYARAN ================= */}
-        {activeTab === "utang" && (
+        {!(dataLoading && requests.length === 0 && invoices.length === 0) && activeTab === "utang" && (
           <>
             <div className={styles.filterBar}>
               <label htmlFor="payables-date" className={styles.filterLabel}>
                 Per tanggal
               </label>
-              <div className={styles.selectControl}>
-                <select
-                  id="payables-date"
-                  value={payablesDate}
-                  onChange={(e) =>
-                    setPayablesDate(e.target.value as PayablesDateOption)
-                  }
-                >
-                  <option value="2026-11-16">16 Nov 2026</option>
-                  <option value="2026-11-30">30 Nov 2026 (Proyeksi)</option>
-                  <option value="2026-10-31">31 Okt 2026</option>
-                </select>
-              </div>
+              <input
+                id="payables-date"
+                type="date"
+                className={styles.dateInput}
+                value={payablesDate}
+                onChange={(e) => {
+                  if (e.target.value) setPayablesDate(e.target.value);
+                }}
+              />
             </div>
 
             <div className={styles.kpiGrid}>
@@ -2055,14 +2110,6 @@ export function PengeluaranView({
         open={suppliersOpen}
         onOpenChange={setSuppliersOpen}
         suppliers={suppliers}
-      />
-
-      <CreateRequestDrawer
-        open={createRequestOpen}
-        onOpenChange={setCreateRequestOpen}
-        user={user}
-        onCreateRequest={handleCreateRequest}
-        materials={materials}
       />
 
       <RequestDetailDrawer

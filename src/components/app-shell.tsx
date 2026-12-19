@@ -38,7 +38,8 @@ function Navigation({
       path: "/dashboard",
       label: "Dashboard",
       icon: House,
-      visible: true,
+      // Admin sistem langsung bekerja di Pengaturan.
+      visible: user.role !== "SYSTEM_ADMIN",
     },
     {
       path: "/reports",
@@ -50,7 +51,8 @@ function Navigation({
       path: "/tax",
       label: "Pajak",
       icon: Receipt,
-      visible: true,
+      // Laporan pajak hanya untuk Finance (staf & Manager Finance).
+      visible: user.finance === true || user.role === "FINANCE_STAFF",
     },
     {
       path: "/evaluasi",

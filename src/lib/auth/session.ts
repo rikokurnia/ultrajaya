@@ -57,6 +57,28 @@ const VALID_CYCLES = [
   "penggajian",
 ] as const;
 
+// Siklus perpajakan tidak ditampilkan sebagai kartu siklus, tetapi duty
+// `tax:read` menandai Manager Finance sebagai anggota Keuangan.
+function hasBackendTaxRead(raw: unknown): boolean {
+  if (!Array.isArray(raw)) return false;
+  return raw.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    const record = item as Record<string, unknown>;
+    const cycle = record.cycle ?? record.siklus;
+    const duties = record.duties;
+    return (
+      cycle === "perpajakan" &&
+      Array.isArray(duties) &&
+      duties.some(
+        (duty) =>
+          duty === "tax:read" ||
+          (duty && typeof duty === "object" &&
+            (duty as Record<string, unknown>).duty === "tax:read"),
+      )
+    );
+  });
+}
+
 export function normalizeBackendAssignments(
   role: User["role"],
   assignments: unknown,
@@ -118,7 +140,7 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
     const baseUrl =
       (process.env.NEXT_PUBLIC_API_URL ||
         process.env.BE_API_URL ||
-        "https://backend-ultrajaya.vercel.app")
+        "https://backend-sia.vercel.app")
         .trim()
         .replace(/\/+$/, "");
 
@@ -175,6 +197,10 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
       role: parsedRole.data,
       active: data.active,
       assignments,
+      finance:
+        parsedRole.data === "FINANCE_STAFF" ||
+        hasBackendTaxRead(data.assignments),
+      financeReader: data.finance_reader === true,
     };
   } catch (error) {
     console.error("Get Current User Error:", error);

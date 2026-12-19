@@ -101,7 +101,7 @@ export function PengeluaranTrendChart({
                 fill="#36476a"
                 fontWeight="500"
               >
-                {`Rp${tick} juta`}
+                {`Rp${tick.toLocaleString("id-ID")} jt`}
               </text>
             </g>
           );
@@ -138,16 +138,18 @@ export function PengeluaranTrendChart({
             >
               <title>{`${pt.label} — Nilai PO diterbitkan: Rp${pt.val} juta`}</title>
             </circle>
+            {pt.val > 0 && (
             <text
-              x={pt.x}
-              y={pt.y - 12}
-              textAnchor="middle"
-              fontSize="12.5"
-              fontWeight="700"
-              fill="#004ad6"
-            >
-              {pt.val}
-            </text>
+                x={pt.x}
+                y={pt.y - 12}
+                textAnchor="middle"
+                fontSize="12.5"
+                fontWeight="700"
+                fill="#004ad6"
+              >
+                {pt.val}
+              </text>
+            )}
           </g>
         ))}
 
@@ -163,16 +165,18 @@ export function PengeluaranTrendChart({
             >
               <title>{`${pt.label} — Pembayaran vendor: Rp${pt.val} juta`}</title>
             </circle>
+            {pt.val > 0 && (
             <text
-              x={pt.x}
-              y={pt.y + 21}
-              textAnchor="middle"
-              fontSize="12.5"
-              fontWeight="700"
-              fill="#0a855c"
-            >
-              {pt.val}
-            </text>
+                x={pt.x}
+                y={pt.y + 21}
+                textAnchor="middle"
+                fontSize="12.5"
+                fontWeight="700"
+                fill="#0a855c"
+              >
+                {pt.val}
+              </text>
+            )}
           </g>
         ))}
 

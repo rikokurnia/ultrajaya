@@ -34,7 +34,8 @@ export const DUTY_CATALOG = [
     key: "sales_orders:approve",
     cycle: "pendapatan",
     label: "Tinjau kredit pelanggan",
-    roles: FIN,
+    // Sama dengan backend: Finance Staff dan Manager boleh memutus kredit.
+    roles: [...FIN, ...MAN],
   },
   {
     key: "customer_invoices:write",
@@ -59,6 +60,12 @@ export const DUTY_CATALOG = [
     cycle: "pendapatan",
     label: "Setujui tinjauan umur piutang",
     roles: MAN,
+  },
+  {
+    key: "journals:read",
+    cycle: "pendapatan",
+    label: "Lihat jurnal pendapatan",
+    roles: [...FIN, ...MAN],
   },
   {
     key: "cycle:read",
@@ -121,9 +128,15 @@ export const DUTY_CATALOG = [
     roles: MAN,
   },
   {
+    key: "journals:read",
+    cycle: "pengeluaran",
+    label: "Lihat jurnal pengeluaran",
+    roles: [...FIN, ...MAN],
+  },
+  {
     key: "cycle:read",
     cycle: "produksi",
-    label: "Lihat siklus produksi",
+    label: "Melihat siklus dan informasi produksi",
     roles: [...OPS, ...FIN, ...MAN],
   },
   {
@@ -159,8 +172,20 @@ export const DUTY_CATALOG = [
   {
     key: "production_costs:review",
     cycle: "produksi",
-    label: "Hitung dan tinjau HPP",
+    label: "Meninjau biaya produksi",
     roles: [...FIN, ...MAN],
+  },
+  {
+    key: "journals:read",
+    cycle: "produksi",
+    label: "Lihat jurnal produksi",
+    roles: [...OPS, ...FIN, ...MAN],
+  },
+  {
+    key: "journals:post",
+    cycle: "produksi",
+    label: "Posting jurnal produksi",
+    roles: FIN,
   },
   {
     key: "cycle:read",
@@ -215,7 +240,8 @@ export const DUTY_CATALOG = [
     key: "journals:post",
     cycle: "penggajian",
     label: "Posting jurnal penggajian",
-    roles: FIN,
+    // Manajer penggajian memposting jurnal akrual saat menyetujui periode.
+    roles: [...FIN, ...MAN],
   },
   {
     key: "journals:read",
